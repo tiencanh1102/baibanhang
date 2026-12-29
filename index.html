@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trợ Lý Viết Bài Bán Hàng AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Sticky Header -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">Trợ Lý Viết Bài Bán Hàng</h1>
+          <p class="brand-sub">Nhận diện thông minh • AI viết lại chuẩn mẫu • Đồng bộ đám mây</p>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Điều hướng chính">
+        <button type="button" class="nav-tab active" data-view="editor" id="navEditor">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          <span>Soạn bài</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="history" id="navHistory">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Lịch sử</span>
+          <span class="badge-count" id="historyCountBadge">0</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="settings" id="navSettings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Cài đặt</span>
+        </button>
+      </nav>
+
+      <div class="sync-widget">
+        <div class="sync-pill" id="syncStatusPill" title="Trạng thái đồng bộ Google Sheet (10 giây/lần)">
+          <span class="sync-dot" id="syncDot"></span>
+          <span class="sync-text" id="syncStatusText">Chưa kết nối</span>
+        </div>
+        <button type="button" class="btn-icon" id="btnManualSync" title="Đồng bộ ngay">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <!-- ==================== VIEW 1: EDITOR ==================== -->
+    <section id="viewEditor" class="view-section active">
+      <div class="workspace-grid">
+        <!-- LEFT COLUMN: INPUT &amp; STRUCTURED FORM -->
+        <div class="col-left">
+          <!-- Card 1: Smart Paste &amp; AI Recognition -->
+          <div class="card card-elevated ai-card">
+            <div class="card-header">
+              <div class="card-header-left">
+                <span class="step-badge">1</span>
+                <div>
+                  <h2 class="card-title">Dán nội dung gốc để tự nhận diện</h2>
+                  <p class="card-desc">Dán tin bài từ nguồn hàng, AI sẽ bóc tách thông tin &amp; viết lại mô tả hấp dẫn</p>
+                </div>
+              </div>
+              <div class="card-actions-inline">
+                <button type="button" class="btn-ghost-sm" id="btnLoadSample" title="Dán bài mẫu để dùng thử">Dán mẫu thử</button>
+                <button type="button" class="btn-ghost-sm" id="btnClearRaw" title="Xóa ô nội dung gốc">Xóa</button>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <textarea id="rawInput" class="textarea-raw" rows="6" placeholder="Dán nội dung nguồn hàng vào đây...&#10;Ví dụ:&#10;Áo cardigan nữ dáng rộng – 81325&#10;Chốt hàng: trước 24h ngày 1/1&#10;XX TRENDY - CHỈ #309ca/1C XX&#10;&quot;Em áo cardigan trắng xinh yêu...&quot;&#10;Size: S-2XL (S: 40-47.5kg) (M: 47.5-55kg)..."></textarea>
+
+              <div class="ai-toolbar">
+                <div class="style-picker">
+                  <label for="aiStyleSelect" class="inline-label">Phong cách AI:</label>
+                  <select id="aiStyleSelect" class="select-compact">
+                    <option value="tu_nhien">Tự nhiên, thu hút (mặc định)</option>
+                    <option value="ngan_gon">Ngắn gọn, súc tích</option>
+                    <option value="de_thuong">Dễ thương, nữ tính</option>
+                    <option value="chat_lieu">Nhấn mạnh chất liệu &amp; form</option>
+                  </select>
+                </div>
+
+                <div class="ai-buttons">
+                  <button type="button" class="btn-secondary" id="btnQuickParse" title="Chỉ bóc tách bằng quy tắc tức thì, không gọi AI">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                    <span>Bóc tách nhanh</span>
+                  </button>
+                  <button type="button" class="btn-ai" id="btnAiAnalyze">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
+                    <span id="btnAiAnalyzeLabel">Nhận diện &amp; Viết lại AI</span>
+                  </button>
+                </div>
+              </div>
+              <div class="ai-feedback hidden" id="aiFeedback"></div>
+            </div>
+          </div>
+
+          <!-- Card 2: Compact Structured Form -->
+          <div class="card card-elevated form-card">
+            <div class="card-header">
+              <div class="card-header-left">
+                <span class="step-badge">2</span>
+                <div>
+                  <h2 class="card-title">Thông tin biểu mẫu</h2>
+                  <p class="card-desc">Kiểm tra hoặc chỉnh sửa trực tiếp — bài hoàn thiện tự cập nhật tức thì</p>
+                </div>
+              </div>
+              <div class="editing-pill hidden" id="editingPill">
+                <span>Đang sửa bài cũ</span>
+                <button type="button" class="pill-close" id="btnCancelEdit" title="Thoát chế độ sửa, tạo bài mới">&times;</button>
+              </div>
+            </div>
+
+            <div class="card-body form-stack">
+              <!-- Row 1: Product Name &amp; Code -->
+              <div class="form-row grid-2-1">
+                <div class="field">
+                  <label for="productName" class="field-label">Tên sản phẩm <span class="req">*</span></label>
+                  <input type="text" id="productName" class="input" placeholder="VD: Áo cardigan nữ dáng rộng" />
+                </div>
+                <div class="field">
+                  <div class="label-row">
+                    <label for="productCode" class="field-label">Mã số SP</label>
+                    <span class="code-preview" id="codeLetterPreview">#---</span>
+                  </div>
+                  <input type="text" id="productCode" class="input" placeholder="VD: 81325" inputmode="numeric" />
+                </div>
+              </div>
+
+              <!-- Row 2: Price &amp; Closing Date &amp; Year -->
+              <div class="form-row grid-3-price">
+                <div class="field">
+                  <label for="price" class="field-label">Giá sản phẩm</label>
+                  <input type="text" id="price" class="input" placeholder="VD: #309ca/1C" />
+                </div>
+                <div class="field">
+                  <label for="closeDate" class="field-label">Ngày chốt (dd/mm)</label>
+                  <input type="text" id="closeDate" class="input" placeholder="VD: 01/01" maxlength="5" />
+                </div>
+                <div class="field">
+                  <label for="closeYear" class="field-label">Năm hashtag</label>
+                  <input type="number" id="closeYear" class="input" min="2024" max="2040" placeholder="2027" />
+                </div>
+              </div>
+
+              <!-- Row 3: Sales Description -->
+              <div class="field">
+                <div class="label-row">
+                  <label for="salesCopy" class="field-label">Nội dung bài bán hàng</label>
+                  <button type="button" class="btn-text-ai" id="btnAiRewriteOnly" title="Dùng AI viết lại riêng đoạn mô tả này">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
+                    <span>AI viết lại kiểu khác</span>
+                  </button>
+                </div>
+                <textarea id="salesCopy" class="textarea" rows="3" placeholder="VD: Chất mềm mại, ấm áp, thiết kế tay áo rộng, dáng áo suông dài, mix đồ nữ tính cực đẹp"></textarea>
+              </div>
+
+              <!-- Row 4: Sizes Grid -->
+              <div class="field">
+                <div class="label-row">
+                  <label class="field-label">Bảng Size <span class="hint-inline">(ô để trống sẽ tự ẩn ở bài đăng)</span></label>
+                  <button type="button" class="btn-ghost-xs" id="btnClearSizes">Xóa hết size</button>
+                </div>
+                <div class="size-grid">
+                  <div class="size-input-group">
+                    <span class="size-tag">Sz S</span>
+                    <input type="text" id="sizeS" class="input-size" placeholder="40-47.5kg" />
+                  </div>
+                  <div class="size-input-group">
+                    <span class="size-tag">Sz M</span>
+                    <input type="text" id="sizeM" class="input-size" placeholder="47.5-55kg" />
+                  </div>
+                  <div class="size-input-group">
+                    <span class="size-tag">Sz L</span>
+                    <input type="text" id="sizeL" class="input-size" placeholder="55-60kg" />
+                  </div>
+                  <div class="size-input-group">
+                    <span class="size-tag">Sz XL</span>
+                    <input type="text" id="sizeXL" class="input-size" placeholder="60-65kg" />
+                  </div>
+                  <div class="size-input-group">
+                    <span class="size-tag">Sz 2XL</span>
+                    <input type="text" id="size2XL" class="input-size" placeholder="65-70kg" />
+                  </div>
+                  <div class="size-input-group">
+                    <span class="size-tag">Sz 3XL</span>
+                    <input type="text" id="size3XL" class="input-size" placeholder="70-75kg" />
+                  </div>
+                </div>
+                <div class="size-extra-row">
+                  <input type="text" id="sizeOther" class="input input-sm" placeholder="Size khác / Freesize (tùy chọn, VD: Freesize dưới 60kg)" />
+                </div>
+              </div>
+
+              <!-- Row 5: Color -->
+              <div class="field">
+                <div class="label-row">
+                  <label for="colorText" class="field-label">Màu sắc</label>
+                  <div class="quick-pills">
+                    <button type="button" class="quick-pill" data-color="Có 1 màu duy nhất">1 màu</button>
+                    <button type="button" class="quick-pill" data-color="Có 2 màu sắc như ảnh">2 màu</button>
+                    <button type="button" class="quick-pill" data-color="Có 3 màu sắc như ảnh">3 màu</button>
+                    <button type="button" class="quick-pill" data-color="Có 4 màu sắc như ảnh">4 màu</button>
+                    <button type="button" class="quick-pill" data-color="Có nhiều màu sắc như ảnh">Nhiều màu</button>
+                  </div>
+                </div>
+                <div class="input-with-prefix">
+                  <span class="input-prefix">🌈</span>
+                  <input type="text" id="colorText" class="input" placeholder="VD: Có 1 màu duy nhất hoặc Có 3 màu sắc như ảnh" />
+                </div>
+              </div>
+
+              <!-- Collapsible: Optional Per-Post Overrides -->
+              <details class="accordion" id="overrideAccordion">
+                <summary class="accordion-summary">
+                  <span>Tùy chỉnh riêng bài này (cước ship, hàng về, liên hệ, hashtag)</span>
+                  <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </summary>
+                <div class="accordion-body">
+                  <div class="field">
+                    <label for="overrideShipping" class="field-label">Cước ship (để trống = dùng mặc định)</label>
+                    <input type="text" id="overrideShipping" class="input input-sm" placeholder="Mặc định trong Cài đặt" />
+                  </div>
+                  <div class="field">
+                    <label for="overrideDelivery" class="field-label">Thời gian hàng về (để trống = dùng mặc định)</label>
+                    <input type="text" id="overrideDelivery" class="input input-sm" placeholder="Mặc định trong Cài đặt" />
+                  </div>
+                  <div class="field">
+                    <label for="overrideContact" class="field-label">Thông tin liên hệ (để trống = dùng mặc định)</label>
+                    <input type="text" id="overrideContact" class="input input-sm" placeholder="Mặc định trong Cài đặt" />
+                  </div>
+                  <div class="form-row grid-3">
+                    <div class="field">
+                      <label for="customHashName" class="field-label">Ghi đè #TênSP</label>
+                      <input type="text" id="customHashName" class="input input-sm" placeholder="Tự động" />
+                    </div>
+                    <div class="field">
+                      <label for="customHashDate" class="field-label">Ghi đè #NgàyChốt</label>
+                      <input type="text" id="customHashDate" class="input input-sm" placeholder="Tự động" />
+                    </div>
+                    <div class="field">
+                      <label for="customHashCode" class="field-label">Ghi đè #MãSP</label>
+                      <input type="text" id="customHashCode" class="input input-sm" placeholder="Tự động" />
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN: LIVE PREVIEW &amp; ACTIONS -->
+        <div class="col-right">
+          <div class="card card-elevated preview-card sticky-panel">
+            <div class="card-header preview-header">
+              <div class="card-header-left">
+                <span class="step-badge step-badge-success">3</span>
+                <div>
+                  <h2 class="card-title">Biểu mẫu hoàn thiện</h2>
+                  <p class="card-desc" id="previewMeta">0 ký tự • 0 dòng</p>
+                </div>
+              </div>
+
+              <!-- Unicode Bold Toggle Switch -->
+              <label class="toggle-wrap" for="toggleUnicodeBold" title="Bật để chuyển dòng Tên sản phẩm sang chữ in đậm Unicode khi đăng Facebook/Zalo">
+                <span class="toggle-label">In đậm Unicode</span>
+                <span class="switch">
+                  <input type="checkbox" id="toggleUnicodeBold" />
+                  <span class="slider"></span>
+                </span>
+              </label>
+            </div>
+
+            <div class="preview-stage">
+              <div class="preview-paper">
+                <pre id="postPreview" class="preview-content" aria-live="polite"></pre>
+              </div>
+            </div>
+
+            <div class="preview-footer">
+              <button type="button" class="btn-primary btn-lg" id="btnCopyPost">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span id="btnCopyLabel">Sao chép bài viết</span>
+              </button>
+
+              <div class="preview-footer-secondary">
+                <button type="button" class="btn-save" id="btnSaveHistory">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                  <span id="btnSaveLabel">Lưu lịch sử</span>
+                </button>
+                <button type="button" class="btn-outline" id="btnNewPost">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  <span>Bài mới</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: HISTORY ==================== -->
+    <section id="viewHistory" class="view-section">
+      <div class="card card-elevated">
+        <div class="card-header history-header">
+          <div>
+            <h2 class="card-title">Lịch sử bài viết đã lưu</h2>
+            <p class="card-desc">Tự động đồng bộ hai chiều với Google Sheet mỗi 10 giây</p>
+          </div>
+          <div class="history-controls">
+            <div class="search-box">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="historySearch" class="search-input" placeholder="Tìm theo tên SP, mã SP, ngày chốt, hashtag..." />
+            </div>
+            <input type="text" id="historyDateFilter" class="input input-filter-date" placeholder="Lọc ngày (VD: 01/01)" maxlength="5" />
+          </div>
+        </div>
+
+        <div class="card-body">
+          <div class="history-stats" id="historyStats"></div>
+          <div class="history-list" id="historyList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: SETTINGS ==================== -->
+    <section id="viewSettings" class="view-section">
+      <div class="settings-grid">
+        <!-- Cloud &amp; AI Connection -->
+        <div class="card card-elevated">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Kết nối Google Apps Script &amp; AI</h2>
+              <p class="card-desc">Đồng bộ dữ liệu 2 chiều (10 giây/lần) và gọi Gemini AI an toàn từ máy chủ</p>
+            </div>
+          </div>
+          <div class="card-body form-stack">
+            <div class="field">
+              <label for="settingGasUrl" class="field-label">URL Web App (Google Apps Script)</label>
+              <input type="url" id="settingGasUrl" class="input" placeholder="https://script.google.com/macros/s/.../exec" />
+              <p class="field-hint">Thiết bị mới truy cập sẽ tự động kéo dữ liệu từ Google Sheet xuống trước, sau đó mới mở đồng bộ hai chiều 10 giây/lần.</p>
+            </div>
+
+            <div class="settings-btn-row">
+              <button type="button" class="btn-primary" id="btnTestAndConnect">Kiểm tra kết nối &amp; Đồng bộ ngay</button>
+              <button type="button" class="btn-outline" id="btnForcePull">Tải lại toàn bộ từ máy chủ</button>
+            </div>
+
+            <div class="connection-info hidden" id="connectionInfo"></div>
+
+            <div class="divider"></div>
+
+            <div class="field">
+              <label class="field-label">Sao lưu cục bộ (JSON)</label>
+              <div class="settings-btn-row">
+                <button type="button" class="btn-outline btn-sm" id="btnExportJson">Xuất file sao lưu (.json)</button>
+                <label class="btn-outline btn-sm file-btn">
+                  <span>Nhập file sao lưu</span>
+                  <input type="file" id="inputImportJson" accept=".json" hidden />
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Template Defaults -->
+        <div class="card card-elevated">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Cấu hình biểu mẫu mặc định</h2>
+              <p class="card-desc">Các dòng cố định được đồng bộ chung cho tất cả thiết bị</p>
+            </div>
+          </div>
+          <div class="card-body form-stack">
+            <div class="field">
+              <label for="cfgShipping" class="field-label">Dòng cước ship</label>
+              <input type="text" id="cfgShipping" class="input" />
+            </div>
+            <div class="field">
+              <label for="cfgColorNote" class="field-label">Lưu ý màu sắc ánh sáng</label>
+              <input type="text" id="cfgColorNote" class="input" />
+            </div>
+            <div class="field">
+              <label for="cfgOrderNote" class="field-label">Lưu ý hàng order</label>
+              <input type="text" id="cfgOrderNote" class="input" />
+            </div>
+            <div class="field">
+              <label for="cfgDelivery" class="field-label">Thời gian hàng về</label>
+              <input type="text" id="cfgDelivery" class="input" />
+            </div>
+            <div class="field">
+              <label for="cfgContact" class="field-label">Thông tin liên hệ</label>
+              <input type="text" id="cfgContact" class="input" />
+            </div>
+            <div class="field">
+              <label for="cfgDivider" class="field-label">Dòng ngăn cách trước hashtag</label>
+              <input type="text" id="cfgDivider" class="input" />
+            </div>
+
+            <div class="field">
+              <label class="field-label">Quy ước chuyển mã số sản phẩm (0 → 9)</label>
+              <div class="codemap-grid" id="codeMapGrid"></div>
+            </div>
+
+            <div class="settings-btn-row">
+              <button type="button" class="btn-primary" id="btnSaveSettings">Lưu cấu hình &amp; Đồng bộ</button>
+              <button type="button" class="btn-ghost" id="btnResetSettings">Khôi phục mặc định</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
