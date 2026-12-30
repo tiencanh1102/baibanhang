@@ -1,4 +1,4 @@
-const CACHE_NAME = "quynh-meo-studio-v6";
+const CACHE_NAME = "quynh-meo-studio-v7";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -7,8 +7,7 @@ const STATIC_ASSETS = [
   "./manifest.json",
   "./logo.png",
   "./assets/icon-192.png",
-  "./assets/icon-512.png",
-  "./assets/cat-lucky.png"
+  "./assets/icon-512.png"
 ];
 
 self.addEventListener("install", (event) => {
@@ -32,11 +31,9 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Tuyệt đối không cache API đồng bộ / AI
-  if (url.pathname.startsWith("/api/")) return;
   if (url.origin !== self.location.origin) return;
 
-  // Ảnh tĩnh: Cache-first (tải siêu nhanh)
+  // Ảnh tĩnh: Cache-first
   if (/\.(png|jpg|jpeg|webp|svg|ico)$/i.test(url.pathname)) {
     event.respondWith(
       caches.match(req).then((cached) => {
@@ -53,7 +50,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // HTML / CSS / JS: Network-first để luôn nhận bản cập nhật mới từ Cloudflare Pages
+  // HTML / CSS / JS: Network-first để luôn nhận bản cập nhật mới
   event.respondWith(
     fetch(req)
       .then((resp) => {

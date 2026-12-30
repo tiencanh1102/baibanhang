@@ -376,6 +376,10 @@
           <div class="history-toolbar-row">
             <div class="history-stats" id="historyStats"></div>
             <div class="history-tools-right">
+              <button type="button" class="btn-docs btn-sm" id="btnOpenGoogleDocHistory" title="Mở sổ bài viết trên Google Tài liệu">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                <span>Mở Google Docs</span>
+              </button>
               <button type="button" class="btn-secondary btn-sm" id="btnCopyBatchList" title="Sao chép danh sách tóm tắt các bài đang lọc">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                 <span>Copy DS đợt</span>
@@ -441,22 +445,32 @@
 
           <div class="card card-elevated">
             <div class="card-header">
-              <h2 class="card-title">Đồng bộ &amp; Sao lưu</h2>
+              <h2 class="card-title">Google Tài liệu &amp; Đồng bộ</h2>
             </div>
             <div class="card-body form-stack">
+              <div class="field">
+                <label for="cfgGoogleDocUrl" class="field-label">Link Google Tài liệu (lưu bài mới nhất lên đầu)</label>
+                <input type="url" id="cfgGoogleDocUrl" class="input" placeholder="https://docs.google.com/document/d/.../edit" />
+                <p class="field-hint">Mỗi khi bấm <strong>Lưu lịch sử</strong> hoặc <strong>Sao chép &amp; Lưu</strong>, bài viết tự động chèn lên đầu Google Tài liệu kèm gạch ngang ngăn cách.</p>
+              </div>
+
+              <div class="settings-btn-row">
+                <button type="button" class="btn-docs btn-sm" id="btnOpenGoogleDocSettings">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                  <span>Mở Google Tài liệu</span>
+                </button>
+                <button type="button" class="btn-primary btn-sm" id="btnTestAndPull">Kiểm tra &amp; Đồng bộ máy chủ</button>
+              </div>
+
               <div class="sync-status-card">
                 <div class="sync-detail-row">
                   <span class="sync-detail-label">Trạng thái:</span>
                   <strong id="syncModeDetail">Đang kiểm tra...</strong>
                 </div>
                 <div class="sync-detail-row">
-                  <span class="sync-detail-label">Cơ chế:</span>
-                  <span>Tải xuống trước → Mở 2 chiều (10 giây/lần)</span>
+                  <span class="sync-detail-label">Cơ chế đồng bộ:</span>
+                  <span>Tự tải khi mở web • Đồng bộ khi AI xong &amp; khi Lưu</span>
                 </div>
-              </div>
-
-              <div class="settings-btn-row">
-                <button type="button" class="btn-primary" id="btnTestAndPull">Kiểm tra &amp; Tải dữ liệu máy chủ</button>
               </div>
 
               <div class="connection-info hidden" id="connectionInfo"></div>
@@ -554,6 +568,41 @@
               <button type="button" class="btn-primary" id="btnSaveSettings">Lưu cấu hình &amp; Đồng bộ</button>
               <button type="button" class="btn-ghost" id="btnResetSettings">Khôi phục mặc định</button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- BOTTOM-MOST SETTINGS SECTION: MÁY CHỦ (iOS Toggle Switch, Hidden by Default) -->
+      <div class="card card-elevated server-card">
+        <div class="card-header server-card-header">
+          <div class="card-header-left">
+            <span class="header-icon-dot" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
+            </span>
+            <div>
+              <h2 class="card-title">Máy chủ</h2>
+              <p class="server-sub">Đã gắn sẵn kết nối trực tiếp Google Apps Script (bật gạt để xem hoặc thay đổi)</p>
+            </div>
+          </div>
+
+          <label class="ios-toggle-wrap" for="toggleServerBox" title="Bật để hiển thị đường dẫn máy chủ Google Apps Script">
+            <span class="ios-toggle-label" id="serverToggleLabel">Đang ẩn</span>
+            <span class="ios-switch">
+              <input type="checkbox" id="toggleServerBox" />
+              <span class="ios-slider"></span>
+            </span>
+          </label>
+        </div>
+
+        <div class="card-body form-stack hidden" id="serverConfigBody">
+          <div class="field">
+            <label for="cfgGasUrl" class="field-label">Link Web App Google Apps Script</label>
+            <input type="url" id="cfgGasUrl" class="input" placeholder="https://script.google.com/macros/s/.../exec" />
+            <p class="field-hint">WebApp gọi thẳng tới Google Apps Script (không qua Cloudflare proxy) giúp tăng tốc AI và loại bỏ lỗi HTTP 524. Thiết bị mới truy cập sẽ tự dùng link gắn sẵn này.</p>
+          </div>
+          <div class="settings-btn-row">
+            <button type="button" class="btn-primary btn-sm" id="btnSaveServerUrl">Lưu link &amp; Kiểm tra kết nối</button>
+            <button type="button" class="btn-ghost-sm" id="btnResetServerUrl">Dùng link mặc định</button>
           </div>
         </div>
       </div>
