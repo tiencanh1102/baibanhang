@@ -1,15 +1,17 @@
 /* ==========================================================================
-   TRỢ LÝ VIẾT BÀI BÁN HÀNG — FRONTEND V2
-   - Kết nối trực tiếp Cloudflare Pages Function (/api/gas) đọc Secret GAS_SCRIPT_URL
-   - Thiết bị mới: Tự khóa đồng bộ chiều lên -> Tải chiều xuống xong -> Mở 2 chiều 10s/lần
-   - Hỗ trợ Size S..4XL (trống tự ẩn), Logo & Tên tiêu đề đồng bộ máy chủ
-   - Chế độ Sáng/Tối & Thanh điều hướng dưới tự ẩn/hiện khi vuốt trên điện thoại
+   QUỲNH MÈO STUDIO — FRONTEND V3
+   - Kết nối bảo mật qua Cloudflare Pages Function (/api/gas -> Secret GAS_SCRIPT_URL)
+   - Nhãn đồng bộ gọn không kèm giờ phút giây: Đồng bộ xuống / Đồng bộ lên / Đã đồng bộ
+   - Thiết bị mới: Tự khóa đẩy lên -> Đồng bộ xuống xong -> Mở đồng bộ 2 chiều 10s/lần
+   - Tự xóa dấu cách thừa sau icon 🛵 (🛵Cước 15-20k...)
+   - Popup chờ AI "Quý bà Quỳnh Mèo" kèm dàn mèo SVG hoạt hình dễ thương
+   - Hỗ trợ Size S..4XL (trống tự ẩn), phím tắt Ctrl+Enter & Ctrl+S
    ========================================================================== */
 
-const API_ENDPOINT = "/api/gas"; // Cloudflare Pages Function dùng biến GAS_SCRIPT_URL
+const API_ENDPOINT = "/api/gas";
 const DEFAULT_LOGO_SRC = "logo.png";
 
-const SYNC_INTERVAL_MS = 10000; // Đồng bộ hai chiều 10 giây/lần
+const SYNC_INTERVAL_MS = 10000;
 const INITIAL_PULL_RETRY_MS = 5000;
 
 const STORAGE_KEYS = {
@@ -34,9 +36,9 @@ const DEFAULT_CODE_MAP = {
 };
 
 const DEFAULT_SETTINGS = {
-  appTitle: "Trợ Lý Viết Bài Bán Hàng",
-  appLogo: "", // Chuỗi rỗng = dùng logo.png mặc định (Logo mèo Quỳnh đáng yêu)
-  shippingText: "🛵 Cước 15-20k theo thực tế gửi, từ 3sp/set",
+  appTitle: "Quỳnh Mèo • Soạn Bài",
+  appLogo: "",
+  shippingText: "🛵Cước 15-20k theo thực tế gửi, từ 3sp/set",
   colorNote: "Sp thực tế có thể đậm hoặc nhạt hơn ảnh do góc chụp hoặc do hiệu ứng ánh sáng.",
   orderNote: "🚛Hàng order không hoàn huỷ với bất kỳ lý do gì.",
   deliveryText: "🚚 Hàng về sau 4-5 tuần (hoặc có thể sớm hơn)",
@@ -60,15 +62,15 @@ Có 1 màu duy nhất`;
 // ==================== STATE ====================
 const state = {
   settings: cloneObj(DEFAULT_SETTINGS),
-  pendingLogo: null, // null = chưa đổi; "" = khôi phục mặc định; "data:image/..." = logo mới chờ lưu
-  posts: [], // Gồm cả bài xóa mềm (deletedAt > 0) để đồng bộ xóa chuẩn xác
+  pendingLogo: null,
+  posts: [],
   editingId: null,
-  uploadLocked: true, // Khóa đồng bộ chiều lên cho tới khi tải chiều xuống xong
+  uploadLocked: true, // Khóa đồng bộ chiều lên cho đến khi tải chiều xuống xong
   syncPhase: "pull_only", // pull_only | two_way
+  hasLocalChanges: false, // Đánh dấu có thay đổi cục bộ cần "Đồng bộ lên"
   isSyncing: false,
   syncTimer: null,
   retryTimer: null,
-  lastSyncAt: null,
   aiBusy: false
 };
 
@@ -92,6 +94,15 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+/**
+ * Tự động bỏ dấu cách thừa ngay sau icon xe máy 🛵 để sát liền chữ "Cước..."
+ */
+function normalizeShippingText(text) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  return s.replace(/^🛵\s+/, "🛵");
+}
+
 function showToast(message, type = "default") {
   const container = $("toastContainer");
   if (!container) return;
@@ -104,7 +115,7 @@ function showToast(message, type = "default") {
     el.style.transform = "translateY(8px)";
     el.style.transition = "all 0.2s ease";
     setTimeout(() => el.remove(), 220);
-  }, 2800);
+  }, 2600);
 }
 
 function setAiFeedback(message, type = "info") {
@@ -119,7 +130,16 @@ function setAiFeedback(message, type = "info") {
   box.textContent = message;
 }
 
-// ==================== THEME (LIGHT / DARK MODE) ====================
+// ==================== CUTE CAT AI LOADING MODAL ====================
+
+function setCatModalOpen(isOpen) {
+  const modal = $("aiCatModal");
+  if (!modal) return;
+  modal.classList.toggle("hidden", !isOpen);
+  document.body.style.overflow = isOpen ? "hidden" : "";
+}
+
+// ==================== THEME (LIGHT / DARK) ====================
 
 function applyTheme(theme) {
   const mode = theme === "dark" ? "dark" : "light";
@@ -155,22 +175,24 @@ function applyBranding() {
   if (titleEl) titleEl.textContent = title;
   document.title = title;
 
-  const logoImg = $("brandLogoImg");
-  if (logoImg) {
-    logoImg.src = logoSrc;
-    logoImg.onerror = () => {
-      if (logoImg.src !== DEFAULT_LOGO_SRC) logoImg.src = DEFAULT_LOGO_SRC;
+  const previewAuthor = $("previewAuthorName");
+  if (previewAuthor) previewAuthor.textContent = title;
+
+  const applyLogoToImg = (imgEl) => {
+    if (!imgEl) return;
+    imgEl.src = logoSrc;
+    imgEl.onerror = () => {
+      if (imgEl.src !== DEFAULT_LOGO_SRC) imgEl.src = DEFAULT_LOGO_SRC;
     };
-  }
+  };
+
+  applyLogoToImg($("brandLogoImg"));
+  applyLogoToImg($("previewAvatarImg"));
 
   const favicon = $("faviconLink");
   if (favicon) favicon.href = logoSrc;
 }
 
-/**
- * Nén ảnh logo người dùng tải lên về kích thước gọn (< 32KB base64)
- * để lưu vừa trong 1 ô Google Sheet (giới hạn 50.000 ký tự/ô)
- */
 function compressLogoFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -198,7 +220,6 @@ function compressLogoFile(file) {
         ctx.clearRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
 
-        // Ưu tiên WebP (giữ nền trong suốt & dung lượng siêu nhỏ), fallback PNG/JPEG
         let dataUrl = canvas.toDataURL("image/webp", 0.85);
         if (!dataUrl.startsWith("data:image/webp") || dataUrl.length > 36000) {
           const pngUrl = canvas.toDataURL("image/png");
@@ -210,7 +231,6 @@ function compressLogoFile(file) {
         }
 
         if (dataUrl.length > 42000) {
-          // Thu nhỏ thêm nếu ảnh quá nhiều chi tiết
           canvas.width = Math.round(w * 0.72);
           canvas.height = Math.round(h * 0.72);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -309,9 +329,6 @@ function normalizeSizeKey(rawKey) {
   return k;
 }
 
-/**
- * Bóc tách thông tin tự động từ nội dung gốc bằng Regex (hỗ trợ đầy đủ S -> 4XL)
- */
 function parseRawInputRegex(rawText) {
   const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -330,7 +347,6 @@ function parseRawInputRegex(rawText) {
 
   if (!lines.length) return extracted;
 
-  // 1. Tên sản phẩm & mã số sản phẩm
   const firstLine = lines[0];
   const nameCodeMatch = firstLine.match(/^(.+?)\s*[-–—|]\s*#?(\d{2,})\s*$/);
   if (nameCodeMatch) {
@@ -352,7 +368,6 @@ function parseRawInputRegex(rawText) {
     }
   }
 
-  // 2. Ngày chốt hàng
   const dateMatch = text.match(/chốt\s*(?:hàng|order|đơn)?[^\n]*?(?:ngày\s*)?(\d{1,2})\s*[\/\-\.]\s*(\d{1,2})(?:\s*[\/\-\.]\s*(\d{2,4}))?/i);
   if (dateMatch) {
     const norm = normalizeClosingDate(dateMatch[1], dateMatch[2], dateMatch[3]);
@@ -360,7 +375,6 @@ function parseRawInputRegex(rawText) {
     extracted.closeYear = norm.closeYear;
   }
 
-  // 3. Giá sản phẩm (lấy từ #)
   const priceLine = lines.find((l) => /chỉ|giá/i.test(l) && /#/.test(l)) || lines.find((l) => /#\d/.test(l));
   if (priceLine) {
     const pm = priceLine.match(/(#[^\s,;|]+)/);
@@ -370,7 +384,6 @@ function parseRawInputRegex(rawText) {
     if (fallbackPrice) extracted.price = fallbackPrice[1].trim();
   }
 
-  // 4. Nội dung bài bán hàng (trong dấu ngoặc kép)
   const quoteMatch = text.match(/["“]([\s\S]*?)["”]/);
   if (quoteMatch) {
     const rawDesc = quoteMatch[1]
@@ -382,7 +395,6 @@ function parseRawInputRegex(rawText) {
     extracted.salesCopy = rawDesc.replace(/\n+/g, ", ");
   }
 
-  // 5. Bảng Size: dạng (S: 40-47.5kg) ... (4XL: 75-85kg)
   const parenSizeRegex = /\(\s*(4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^)]+)\)/gi;
   let sm;
   while ((sm = parenSizeRegex.exec(text)) !== null) {
@@ -392,7 +404,6 @@ function parseRawInputRegex(rawText) {
     }
   }
 
-  // Bổ sung dạng từng dòng "-Sz 4XL: 75-85kg"
   const lineSizeRegex = /(?:^|\n)\s*[-•*]?\s*(?:sz|size)?\s*(4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^\n(]+)/gi;
   while ((sm = lineSizeRegex.exec(text)) !== null) {
     const key = normalizeSizeKey(sm[1]);
@@ -406,7 +417,6 @@ function parseRawInputRegex(rawText) {
     extracted.sizes.other = freeMatch[0].trim();
   }
 
-  // 6. Màu sắc
   const oneColorMatch = text.match(/có\s+1\s+màu\s+duy\s+nhất/i);
   if (oneColorMatch) {
     extracted.colorText = "Có 1 màu duy nhất";
@@ -460,7 +470,7 @@ function readFormData() {
     },
     colorText: $("colorText").value.trim().replace(/^🌈\s*/, ""),
     unicodeBold: $("toggleUnicodeBold").checked,
-    overrideShipping: $("overrideShipping").value.trim(),
+    overrideShipping: normalizeShippingText($("overrideShipping").value),
     overrideDelivery: $("overrideDelivery").value.trim(),
     overrideContact: $("overrideContact").value.trim(),
     customHashName: $("customHashName").value.trim(),
@@ -494,7 +504,7 @@ function writeFormData(data) {
     $("toggleUnicodeBold").checked = data.unicodeBold;
   }
 
-  $("overrideShipping").value = data.overrideShipping || "";
+  $("overrideShipping").value = normalizeShippingText(data.overrideShipping || "");
   $("overrideDelivery").value = data.overrideDelivery || "";
   $("overrideContact").value = data.overrideContact || "";
   $("customHashName").value = data.customHashName || "";
@@ -539,14 +549,13 @@ function buildFinalPost(formData, settings = state.settings) {
   const upperTitle = (formData.productName || "TÊN SẢN PHẨM").toUpperCase();
   lines.push(formData.unicodeBold ? toUnicodeBold(upperTitle) : upperTitle);
   lines.push(`💰Chỉ: ${formData.price || "..."}`);
-  lines.push(formData.overrideShipping || settings.shippingText);
+  lines.push(normalizeShippingText(formData.overrideShipping || settings.shippingText));
   lines.push("");
 
   if (formData.salesCopy) {
     lines.push(formData.salesCopy);
   }
 
-  // Bảng Size từ S -> 4XL: size nào có dữ liệu thì hiển thị, trống tự ẩn
   const sizeKeys = ["S", "M", "L", "XL", "2XL", "3XL", "4XL"];
   for (const key of sizeKeys) {
     const val = formData.sizes && formData.sizes[key];
@@ -614,7 +623,7 @@ function loadDraftLocal() {
   }
 }
 
-// ==================== CLOUDFLARE PROXY -> GAS CALLER ====================
+// ==================== BACKEND API CALLER ====================
 
 async function callBackendApi(payload) {
   const response = await fetch(API_ENDPOINT, {
@@ -630,7 +639,7 @@ async function callBackendApi(payload) {
   try {
     json = JSON.parse(text);
   } catch (_) {
-    throw new Error(`Máy chủ không trả về JSON hợp lệ (HTTP ${response.status}). Kiểm tra lại cấu hình GAS_SCRIPT_URL trên Cloudflare.`);
+    throw new Error(`Máy chủ không trả về JSON hợp lệ (HTTP ${response.status}).`);
   }
 
   if (!response.ok || json.ok === false) {
@@ -668,6 +677,16 @@ function applyParsedToForm(parsed, rawText) {
   writeFormData(merged);
 }
 
+function showMobileJumpHint() {
+  const btn = $("btnMobileJumpPreview");
+  if (!btn || window.innerWidth > 768) return;
+  btn.classList.remove("hidden");
+  clearTimeout(btn._hideTimer);
+  btn._hideTimer = setTimeout(() => {
+    btn.classList.add("hidden");
+  }, 9000);
+}
+
 function handleQuickParse() {
   const rawText = $("rawInput").value.trim();
   if (!rawText) {
@@ -677,8 +696,9 @@ function handleQuickParse() {
   }
   const parsed = parseRawInputRegex(rawText);
   applyParsedToForm(parsed, rawText);
-  setAiFeedback("Đã bóc tách nhanh thông tin vào biểu mẫu (chưa gọi AI viết lại đoạn mô tả).", "info");
-  showToast("Đã bóc tách nhanh vào biểu mẫu!", "success");
+  setAiFeedback("Đã bóc tách nhanh thông tin vào biểu mẫu.", "info");
+  showToast("Đã bóc tách nhanh!", "success");
+  showMobileJumpHint();
 }
 
 async function handleAiAnalyze() {
@@ -694,8 +714,9 @@ async function handleAiAnalyze() {
   applyParsedToForm(regexParsed, rawText);
 
   const style = $("aiStyleSelect").value;
-  setAiLoading(true, "AI đang phân tích & viết lại...");
-  setAiFeedback("Đang gửi nội dung tới Gemini AI...", "info");
+  setAiLoading(true);
+  setCatModalOpen(true);
+  setAiFeedback("");
 
   try {
     const res = await callBackendApi({
@@ -736,12 +757,14 @@ async function handleAiAnalyze() {
     }
 
     applyParsedToForm(combined, rawText);
-    setAiFeedback(`Hoàn tất! Đã nhận diện thông tin & viết lại bài bán hàng bằng ${res.model || "Gemini AI"}.`, "success");
-    showToast("AI đã điền biểu mẫu & viết lại bài!", "success");
+    setAiFeedback("Hoàn tất! Bài bán hàng đã được soạn sẵn bên biểu mẫu.", "success");
+    showToast("Đã soạn xong bài bán hàng!", "success");
+    showMobileJumpHint();
   } catch (err) {
     setAiFeedback(`Lỗi gọi AI: ${err.message}`, "error");
     showToast("Không gọi được AI: " + err.message, "error");
   } finally {
+    setCatModalOpen(false);
     setAiLoading(false);
   }
 }
@@ -756,7 +779,8 @@ async function handleAiRewriteOnly() {
   }
 
   const style = $("aiStyleSelect").value;
-  setAiLoading(true, "Đang viết lại...");
+  setAiLoading(true);
+  setCatModalOpen(true);
 
   try {
     const res = await callBackendApi({
@@ -771,19 +795,21 @@ async function handleAiRewriteOnly() {
       $("salesCopy").value = res.salesCopy.trim();
       renderPreview();
       showToast("Đã viết lại đoạn mô tả kiểu mới!", "success");
+      showMobileJumpHint();
     }
   } catch (err) {
     showToast("Lỗi viết lại AI: " + err.message, "error");
   } finally {
+    setCatModalOpen(false);
     setAiLoading(false);
   }
 }
 
-function setAiLoading(loading, labelText) {
+function setAiLoading(loading) {
   state.aiBusy = loading;
   $("btnAiAnalyze").disabled = loading;
   $("btnAiRewriteOnly").disabled = loading;
-  $("btnAiAnalyzeLabel").textContent = loading ? (labelText || "Đang xử lý...") : "Nhận diện & Viết lại AI";
+  $("btnAiAnalyzeLabel").textContent = loading ? "Đang soạn bài..." : "Nhận diện & Viết lại AI";
 }
 
 // ==================== COPY, SAVE, HISTORY ====================
@@ -818,13 +844,13 @@ function onCopySuccess() {
   showToast("Đã sao chép bài viết hoàn thiện!", "success");
   setTimeout(() => {
     btnLabel.textContent = prev;
-  }, 1600);
+  }, 1500);
 }
 
 function handleSaveHistory() {
   const formData = readFormData();
   if (!formData.productName && !formData.salesCopy) {
-    showToast("Vui lòng nhập ít nhất Tên sản phẩm hoặc Nội dung bán hàng trước khi lưu.", "warning");
+    showToast("Vui lòng nhập ít nhất Tên sản phẩm hoặc Mô tả trước khi lưu.", "warning");
     return;
   }
 
@@ -861,12 +887,12 @@ function handleSaveHistory() {
     showToast("Đã lưu vào lịch sử!", "success");
   }
 
+  state.hasLocalChanges = true;
   persistPostsLocal();
   renderHistory();
 
-  // Chỉ đẩy lên máy chủ khi đã mở khóa đồng bộ hai chiều
   if (!state.uploadLocked && state.syncPhase === "two_way") {
-    runTwoWaySync(false);
+    runTwoWaySync(false, "up");
   }
 }
 
@@ -892,6 +918,7 @@ function handleNewPost() {
     customHashCode: ""
   });
   setAiFeedback("");
+  $("btnMobileJumpPreview").classList.add("hidden");
   $("rawInput").focus();
   showToast("Đã tạo form bài mới.");
 }
@@ -901,7 +928,7 @@ function updateEditingUI() {
   const saveLabel = $("btnSaveLabel");
   if (state.editingId) {
     pill.classList.remove("hidden");
-    saveLabel.textContent = "Cập nhật bài đã lưu";
+    saveLabel.textContent = "Cập nhật bài lưu";
   } else {
     pill.classList.add("hidden");
     saveLabel.textContent = "Lưu lịch sử";
@@ -943,9 +970,9 @@ function renderHistory() {
   const todayStr = new Date().toLocaleDateString("vi-VN");
   const todayCount = activePosts.filter((p) => new Date(p.createdAt || p.updatedAt).toLocaleDateString("vi-VN") === todayStr).length;
   $("historyStats").innerHTML = `
-    <span class="stat-chip">Tổng bài đã lưu: <strong>${activePosts.length}</strong></span>
-    <span class="stat-chip">Tạo hôm nay: <strong>${todayCount}</strong></span>
-    ${q || dateFilter ? `<span class="stat-chip">Kết quả lọc: <strong>${filtered.length}</strong></span>` : ""}
+    <span class="stat-chip">Tổng bài: <strong>${activePosts.length}</strong></span>
+    <span class="stat-chip">Hôm nay: <strong>${todayCount}</strong></span>
+    ${q || dateFilter ? `<span class="stat-chip">Đang lọc: <strong>${filtered.length}</strong></span>` : ""}
   `;
 
   const listEl = $("historyList");
@@ -953,7 +980,7 @@ function renderHistory() {
     listEl.innerHTML = `
       <div class="empty-state">
         <h3>${activePosts.length ? "Không tìm thấy bài viết phù hợp" : "Chưa có bài viết nào được lưu"}</h3>
-        <p>${activePosts.length ? "Thử đổi từ khóa tìm kiếm hoặc xóa bộ lọc ngày chốt." : "Soạn bài ở tab Soạn bài rồi nhấn \"Lưu lịch sử\" để lưu trữ và đồng bộ lên Google Sheet."}</p>
+        <p>${activePosts.length ? "Thử đổi từ khóa tìm kiếm hoặc xóa bộ lọc ngày chốt." : "Soạn bài rồi bấm \"Lưu lịch sử\" để lưu trữ và đồng bộ lên các thiết bị."}</p>
       </div>
     `;
     return;
@@ -1024,7 +1051,7 @@ function handleHistoryAction(e) {
     updateEditingUI();
     writeFormData(item.data);
     switchView("editor");
-    showToast("Đã mở bài viết vào biểu mẫu để chỉnh sửa.");
+    showToast("Đã mở bài viết vào biểu mẫu.");
   } else if (action === "delete") {
     if (!confirm(`Xóa bài "${(item.data && item.data.productName) || "này"}" khỏi lịch sử?`)) {
       return;
@@ -1035,11 +1062,12 @@ function handleHistoryAction(e) {
       state.editingId = null;
       updateEditingUI();
     }
+    state.hasLocalChanges = true;
     persistPostsLocal();
     renderHistory();
     showToast("Đã xóa bài viết khỏi lịch sử.");
     if (!state.uploadLocked && state.syncPhase === "two_way") {
-      runTwoWaySync(false);
+      runTwoWaySync(false, "up");
     }
   }
 }
@@ -1054,7 +1082,7 @@ function renderSettingsForm() {
     : (state.settings.appLogo || DEFAULT_LOGO_SRC);
   $("settingsLogoPreview").src = previewLogo;
 
-  $("cfgShipping").value = state.settings.shippingText || "";
+  $("cfgShipping").value = normalizeShippingText(state.settings.shippingText || "");
   $("cfgColorNote").value = state.settings.colorNote || "";
   $("cfgOrderNote").value = state.settings.orderNote || "";
   $("cfgDelivery").value = state.settings.deliveryText || "";
@@ -1081,9 +1109,9 @@ function updateSyncDetailUI() {
   const detail = $("syncModeDetail");
   if (!detail) return;
   if (state.uploadLocked || state.syncPhase !== "two_way") {
-    detail.textContent = "Đang khóa đẩy lên • Chỉ tải từ máy chủ xuống";
+    detail.textContent = "Đang khóa đồng bộ lên • Đang đồng bộ xuống";
   } else {
-    detail.textContent = "Đang mở đồng bộ hai chiều (10 giây/lần)";
+    detail.textContent = "Đã mở đồng bộ hai chiều (10 giây/lần)";
   }
 }
 
@@ -1094,7 +1122,7 @@ async function handleLogoFileChange(e) {
     const compressedDataUrl = await compressLogoFile(file);
     state.pendingLogo = compressedDataUrl;
     $("settingsLogoPreview").src = compressedDataUrl;
-    showToast("Đã chọn logo mới! Nhấn \"Lưu cấu hình & Đồng bộ\" để áp dụng.", "info");
+    showToast("Đã chọn logo mới! Nhấn \"Lưu cấu hình & Đồng bộ\" để áp dụng.");
   } catch (err) {
     showToast("Không thể xử lý ảnh logo: " + err.message, "error");
   } finally {
@@ -1105,7 +1133,7 @@ async function handleLogoFileChange(e) {
 function handleResetLogo() {
   state.pendingLogo = "";
   $("settingsLogoPreview").src = DEFAULT_LOGO_SRC;
-  showToast("Đã chọn lại logo mặc định. Nhấn \"Lưu cấu hình & Đồng bộ\" để lưu.");
+  showToast("Đã chọn logo mặc định. Nhấn \"Lưu cấu hình & Đồng bộ\" để lưu.");
 }
 
 function handleSaveSettings() {
@@ -1120,7 +1148,7 @@ function handleSaveSettings() {
     ...state.settings,
     appTitle: $("cfgAppTitle").value.trim() || DEFAULT_SETTINGS.appTitle,
     appLogo: nextLogo || "",
-    shippingText: $("cfgShipping").value.trim(),
+    shippingText: normalizeShippingText($("cfgShipping").value),
     colorNote: $("cfgColorNote").value.trim(),
     orderNote: $("cfgOrderNote").value.trim(),
     deliveryText: $("cfgDelivery").value.trim(),
@@ -1130,62 +1158,74 @@ function handleSaveSettings() {
     updatedAt: Date.now()
   };
   state.pendingLogo = null;
+  state.hasLocalChanges = true;
 
   persistSettingsLocal();
   applyBranding();
+  renderSettingsForm();
   renderPreview();
-  showToast("Đã lưu cấu hình & đang đồng bộ lên máy chủ!", "success");
+  showToast("Đã lưu cấu hình!", "success");
 
   if (!state.uploadLocked && state.syncPhase === "two_way") {
-    runTwoWaySync(false);
+    runTwoWaySync(false, "up");
   }
 }
 
 function handleResetSettings() {
-  if (!confirm("Khôi phục toàn bộ cấu hình biểu mẫu, tiêu đề, logo và quy ước mã số về mặc định ban đầu?")) return;
+  if (!confirm("Khôi phục toàn bộ cấu hình biểu mẫu, tiêu đề, logo và quy ước mã số về mặc định?")) return;
   state.pendingLogo = null;
   state.settings = {
     ...cloneObj(DEFAULT_SETTINGS),
     updatedAt: Date.now()
   };
+  state.hasLocalChanges = true;
   persistSettingsLocal();
   applyBranding();
   renderSettingsForm();
   renderPreview();
-  showToast("Đã khôi phục cấu hình mặc định.");
+  showToast("Đã khôi phục mặc định.");
   if (!state.uploadLocked && state.syncPhase === "two_way") {
-    runTwoWaySync(false);
+    runTwoWaySync(false, "up");
   }
 }
 
 async function handleTestAndPull() {
   const infoBox = $("connectionInfo");
   infoBox.className = "connection-info ok";
-  infoBox.textContent = "Đang kiểm tra kết nối Cloudflare → Google Apps Script...";
+  infoBox.textContent = "Đang kiểm tra kết nối máy chủ...";
 
   try {
     const ping = await callBackendApi({ action: "ping" });
     const aiStatus = ping.hasGeminiKey
-      ? "Đã cấu hình GEMINI_API_KEY (sẵn sàng dùng AI)"
-      : "CHƯA có GEMINI_API_KEY trong Script Properties";
+      ? "Sẵn sàng (đã có GEMINI_API_KEY)"
+      : "Chưa có GEMINI_API_KEY trong Apps Script";
 
     infoBox.className = "connection-info ok";
     infoBox.innerHTML = `
       <strong>Kết nối thành công!</strong><br/>
       • Bảng tính: <strong>${escapeHtml(ping.sheetName || "Google Sheet")}</strong><br/>
-      • Trạng thái AI: ${escapeHtml(aiStatus)}<br/>
-      • Đang tải dữ liệu từ máy chủ xuống (khóa đẩy lên), xong sẽ tự mở đồng bộ hai chiều 10 giây/lần.
+      • Trạng thái AI: ${escapeHtml(aiStatus)}
     `;
 
     await performPullDownThenUnlock(true);
   } catch (err) {
     infoBox.className = "connection-info err";
-    infoBox.textContent = "Kiểm tra kết nối thất bại: " + err.message;
+    infoBox.textContent = "Kết nối thất bại: " + err.message;
     showToast("Lỗi kết nối máy chủ: " + err.message, "error");
   }
 }
 
 // ==================== LOCAL STORAGE HELPERS ====================
+
+function sanitizeLoadedSettings(raw) {
+  const merged = {
+    ...cloneObj(DEFAULT_SETTINGS),
+    ...(raw || {}),
+    codeMap: { ...DEFAULT_CODE_MAP, ...((raw && raw.codeMap) || {}) }
+  };
+  merged.shippingText = normalizeShippingText(merged.shippingText);
+  return merged;
+}
 
 function persistPostsLocal() {
   try {
@@ -1203,12 +1243,7 @@ function loadLocalData() {
   try {
     const rawSettings = localStorage.getItem(STORAGE_KEYS.SETTINGS);
     if (rawSettings) {
-      const parsed = JSON.parse(rawSettings);
-      state.settings = {
-        ...cloneObj(DEFAULT_SETTINGS),
-        ...parsed,
-        codeMap: { ...DEFAULT_CODE_MAP, ...(parsed.codeMap || {}) }
-      };
+      state.settings = sanitizeLoadedSettings(JSON.parse(rawSettings));
     }
   } catch (_) {}
 
@@ -1221,7 +1256,7 @@ function loadLocalData() {
   } catch (_) {}
 }
 
-// ==================== STRICT TWO-WAY CLOUD SYNC ENGINE ====================
+// ==================== STRICT TWO-WAY SYNC ENGINE (CLEAR DIRECTION LABELS) ====================
 
 function updateSyncBadge(status, text) {
   const pill = $("syncStatusPill");
@@ -1275,11 +1310,7 @@ function applyServerSnapshot(res, isInitialPull = false) {
     const remoteUpdated = Number(res.settings.updatedAt || 0);
     const localUpdated = Number(state.settings.updatedAt || 0);
     if (isInitialPull || remoteUpdated > localUpdated) {
-      state.settings = {
-        ...cloneObj(DEFAULT_SETTINGS),
-        ...res.settings,
-        codeMap: { ...DEFAULT_CODE_MAP, ...(res.settings.codeMap || {}) }
-      };
+      state.settings = sanitizeLoadedSettings(res.settings);
       persistSettingsLocal();
       applyBranding();
       renderSettingsForm();
@@ -1290,21 +1321,18 @@ function applyServerSnapshot(res, isInitialPull = false) {
 
 /**
  * GIAI ĐOẠN 1 (Thiết bị mới hoặc Tải lại từ máy chủ):
- * - KHÓA ĐỒNG BỘ CHIỀU LÊN (uploadLocked = true)
- * - CHỈ MỞ ĐỒNG BỘ CHIỀU XUỐNG (action: "pull")
- * - Sau khi tải xong mới mở khóa đồng bộ hai chiều 10 giây/lần!
+ * Khóa đẩy lên -> Chỉ chạy "Đồng bộ xuống" -> Xong mới mở khóa đồng bộ 2 chiều
  */
 async function performPullDownThenUnlock(replaceLocal = false) {
   if (state.isSyncing) return;
   stopSyncTimers();
 
-  // Khóa tuyệt đối chiều đẩy lên
   state.uploadLocked = true;
   state.syncPhase = "pull_only";
   state.isSyncing = true;
 
   $("btnManualSync").classList.add("spinning");
-  updateSyncBadge("syncing", "Đang tải về...");
+  updateSyncBadge("syncing", "Đồng bộ xuống");
 
   try {
     const res = await callBackendApi({ action: "pull" });
@@ -1314,11 +1342,7 @@ async function performPullDownThenUnlock(replaceLocal = false) {
       persistPostsLocal();
       renderHistory();
       if (res.settings && typeof res.settings === "object" && Object.keys(res.settings).length > 0) {
-        state.settings = {
-          ...cloneObj(DEFAULT_SETTINGS),
-          ...res.settings,
-          codeMap: { ...DEFAULT_CODE_MAP, ...(res.settings.codeMap || {}) }
-        };
+        state.settings = sanitizeLoadedSettings(res.settings);
         persistSettingsLocal();
         applyBranding();
         renderSettingsForm();
@@ -1328,22 +1352,17 @@ async function performPullDownThenUnlock(replaceLocal = false) {
       applyServerSnapshot(res, true);
     }
 
-    // Đánh dấu thiết bị đã tải chiều xuống thành công -> MỞ KHÓA ĐỒNG BỘ HAI CHIỀU
     localStorage.setItem(STORAGE_KEYS.INIT_PULLED, String(Date.now()));
     state.uploadLocked = false;
     state.syncPhase = "two_way";
-    state.lastSyncAt = new Date();
+    state.hasLocalChanges = false;
+    updateSyncBadge("synced", "Đã đồng bộ");
 
-    const hhmmss = state.lastSyncAt.toLocaleTimeString("vi-VN", { hour12: false });
-    updateSyncBadge("synced", `Đã đồng bộ • ${hhmmss}`);
-
-    // Mở chu kỳ đồng bộ 2 chiều liên tục 10 giây/lần
     startTwoWayInterval();
-  } catch (err) {
-    // Vẫn giữ khóa chiều lên, thử tải lại chiều xuống sau 5 giây
+  } catch (_) {
     state.uploadLocked = true;
     state.syncPhase = "pull_only";
-    updateSyncBadge("error", "Chờ tải về...");
+    updateSyncBadge("error", "Lỗi đồng bộ");
     state.retryTimer = setTimeout(() => performPullDownThenUnlock(replaceLocal), INITIAL_PULL_RETRY_MS);
   } finally {
     state.isSyncing = false;
@@ -1353,22 +1372,27 @@ async function performPullDownThenUnlock(replaceLocal = false) {
 
 /**
  * GIAI ĐOẠN 2: Đồng bộ hai chiều liên tục 10 giây/lần
- * (Bị chặn hoàn toàn nếu uploadLocked === true)
+ * - Khi có thay đổi ở máy hiện tại (hoặc direction === "up"): hiện "Đồng bộ lên"
+ * - Khi đang kiểm tra/nhận dữ liệu từ máy chủ: hiện "Đồng bộ xuống"
+ * - Khi hoàn tất: hiện "Đã đồng bộ" (không kèm giờ phút giây)
  */
-async function runTwoWaySync(isManual = false) {
+async function runTwoWaySync(isManual = false, directionHint = "auto") {
   if (state.isSyncing) return;
 
-  // Chốt an toàn: chưa tải chiều xuống xong thì TUYỆT ĐỐI không đẩy lên
   if (state.uploadLocked || state.syncPhase !== "two_way") {
     return performPullDownThenUnlock(false);
   }
 
   if (!isManual && document.hidden) return;
 
+  const isUploading = directionHint === "up" || state.hasLocalChanges;
+
   state.isSyncing = true;
   $("btnManualSync").classList.add("spinning");
-  if (isManual) {
-    updateSyncBadge("syncing", "Đang đồng bộ...");
+  if (isUploading) {
+    updateSyncBadge("uploading", "Đồng bộ lên");
+  } else {
+    updateSyncBadge("syncing", "Đồng bộ xuống");
   }
 
   try {
@@ -1379,10 +1403,9 @@ async function runTwoWaySync(isManual = false) {
     });
 
     applyServerSnapshot(res, false);
-    state.lastSyncAt = new Date();
-    const hhmmss = state.lastSyncAt.toLocaleTimeString("vi-VN", { hour12: false });
-    updateSyncBadge("synced", `Đã đồng bộ • ${hhmmss}`);
-    if (isManual) showToast("Đã đồng bộ hai chiều thành công!", "success");
+    state.hasLocalChanges = false;
+    updateSyncBadge("synced", "Đã đồng bộ");
+    if (isManual) showToast("Đã đồng bộ dữ liệu!", "success");
   } catch (err) {
     updateSyncBadge("error", "Lỗi đồng bộ");
     if (isManual) showToast("Lỗi đồng bộ: " + err.message, "error");
@@ -1395,7 +1418,7 @@ async function runTwoWaySync(isManual = false) {
 function startTwoWayInterval() {
   stopSyncTimers();
   state.syncTimer = setInterval(() => {
-    runTwoWaySync(false);
+    runTwoWaySync(false, "auto");
   }, SYNC_INTERVAL_MS);
 }
 
@@ -1404,14 +1427,12 @@ function startSyncLifecycle() {
   const alreadyInitialized = !!localStorage.getItem(STORAGE_KEYS.INIT_PULLED);
 
   if (!alreadyInitialized) {
-    // Thiết bị mới: Khóa đồng bộ chiều lên -> Tải chiều xuống trước -> Mở 2 chiều
     performPullDownThenUnlock(true);
   } else {
-    // Thiết bị đã khởi tạo trước đó: mở đồng bộ hai chiều ngay
     state.uploadLocked = false;
     state.syncPhase = "two_way";
     updateSyncDetailUI();
-    runTwoWaySync(false);
+    runTwoWaySync(false, "down");
     startTwoWayInterval();
   }
 }
@@ -1428,10 +1449,10 @@ function handleExportJson() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `sao-luu-bai-ban-hang-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `sao-luu-quynh-meo-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  showToast("Đã tải file sao lưu JSON!", "success");
+  showToast("Đã xuất file sao lưu JSON!", "success");
 }
 
 function handleImportJson(e) {
@@ -1447,19 +1468,15 @@ function handleImportJson(e) {
         renderHistory();
       }
       if (parsed.settings && typeof parsed.settings === "object") {
-        state.settings = {
-          ...cloneObj(DEFAULT_SETTINGS),
-          ...parsed.settings,
-          codeMap: { ...DEFAULT_CODE_MAP, ...(parsed.settings.codeMap || {}) },
-          updatedAt: Date.now()
-        };
+        state.settings = sanitizeLoadedSettings({ ...parsed.settings, updatedAt: Date.now() });
         persistSettingsLocal();
         applyBranding();
         renderSettingsForm();
         renderPreview();
       }
-      showToast("Đã nhập dữ liệu sao lưu thành công!", "success");
-      if (!state.uploadLocked && state.syncPhase === "two_way") runTwoWaySync(false);
+      state.hasLocalChanges = true;
+      showToast("Đã nhập dữ liệu sao lưu!", "success");
+      if (!state.uploadLocked && state.syncPhase === "two_way") runTwoWaySync(false, "up");
     } catch (_) {
       showToast("File JSON không hợp lệ.", "error");
     } finally {
@@ -1469,7 +1486,7 @@ function handleImportJson(e) {
   reader.readAsText(file);
 }
 
-// ==================== VIEW NAVIGATION & MOBILE BOTTOM BAR AUTO-HIDE ====================
+// ==================== NAVIGATION & MOBILE BOTTOM DOCK AUTO-HIDE ====================
 
 function switchView(viewName) {
   $("navEditor").classList.toggle("active", viewName === "editor");
@@ -1480,9 +1497,11 @@ function switchView(viewName) {
   $("viewHistory").classList.toggle("active", viewName === "history");
   $("viewSettings").classList.toggle("active", viewName === "settings");
 
-  // Luôn hiện lại thanh điều hướng dưới khi chuyển tab
   const bottomNav = $("mainNavTabs");
   if (bottomNav) bottomNav.classList.remove("nav-hidden");
+  if (viewName !== "editor") {
+    $("btnMobileJumpPreview").classList.add("hidden");
+  }
 
   if (viewName === "history") renderHistory();
   if (viewName === "settings") {
@@ -1491,11 +1510,6 @@ function switchView(viewName) {
   }
 }
 
-/**
- * Tự động ẩn/hiện thanh 2 tab dưới cùng trên điện thoại khi vuốt:
- * - Vuốt lên (màn hình chạy xuống / scrollY tăng) -> Ẩn thanh tab
- * - Vuốt xuống (màn hình chạy lên / scrollY giảm) -> Hiện lại thanh tab
- */
 function setupMobileScrollNav() {
   const nav = $("mainNavTabs");
   if (!nav) return;
@@ -1508,13 +1522,11 @@ function setupMobileScrollNav() {
     const delta = currentY - lastScrollY;
 
     if (window.innerWidth <= 768) {
-      if (currentY <= 36) {
+      if (currentY <= 30) {
         nav.classList.remove("nav-hidden");
-      } else if (delta > 6 && currentY > 64) {
-        // Màn hình đang chạy xuống (vuốt lên) -> ẩn
+      } else if (delta > 6 && currentY > 56) {
         nav.classList.add("nav-hidden");
       } else if (delta < -6) {
-        // Màn hình đang chạy lên (vuốt xuống) -> hiện lại
         nav.classList.remove("nav-hidden");
       }
     } else {
@@ -1543,28 +1555,46 @@ function setupMobileScrollNav() {
   });
 }
 
+// ==================== DESKTOP KEYBOARD SHORTCUTS ====================
+
+function setupKeyboardShortcuts() {
+  document.addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) return;
+
+    // Ctrl/Cmd + Enter trong ô dán gốc -> Gọi AI soạn ngay
+    if (e.key === "Enter" && document.activeElement === $("rawInput")) {
+      e.preventDefault();
+      handleAiAnalyze();
+      return;
+    }
+
+    // Ctrl/Cmd + S ở tab Soạn bài -> Lưu lịch sử nhanh
+    if ((e.key === "s" || e.key === "S") && $("viewEditor").classList.contains("active")) {
+      e.preventDefault();
+      handleSaveHistory();
+    }
+  });
+}
+
 // ==================== EVENT BINDINGS & INIT ====================
 
 function bindEvents() {
-  // Navigation & Theme
   $("navEditor").addEventListener("click", () => switchView("editor"));
   $("navHistory").addEventListener("click", () => switchView("history"));
   $("navSettings").addEventListener("click", () => switchView("settings"));
   $("btnThemeToggle").addEventListener("click", toggleTheme);
 
-  // Sync manual button
   $("btnManualSync").addEventListener("click", () => {
-    runTwoWaySync(true);
+    runTwoWaySync(true, state.hasLocalChanges ? "up" : "down");
   });
 
-  // Đồng bộ ngay khi mở lại tab
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !state.uploadLocked && state.syncPhase === "two_way") {
-      runTwoWaySync(false);
+      runTwoWaySync(false, "auto");
     }
   });
 
-  // Raw input actions
   $("btnLoadSample").addEventListener("click", () => {
     $("rawInput").value = SAMPLE_RAW_INPUT;
     handleQuickParse();
@@ -1578,7 +1608,12 @@ function bindEvents() {
   $("btnAiAnalyze").addEventListener("click", handleAiAnalyze);
   $("btnAiRewriteOnly").addEventListener("click", handleAiRewriteOnly);
 
-  // Live form updates -> preview
+  $("btnMobileJumpPreview").addEventListener("click", () => {
+    $("btnMobileJumpPreview").classList.add("hidden");
+    const target = $("previewSection");
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
   const liveFieldIds = [
     "rawInput",
     "productName",
@@ -1638,18 +1673,15 @@ function bindEvents() {
     renderPreview();
   });
 
-  // Preview actions
   $("btnCopyPost").addEventListener("click", handleCopyPost);
   $("btnSaveHistory").addEventListener("click", handleSaveHistory);
   $("btnNewPost").addEventListener("click", handleNewPost);
   $("btnCancelEdit").addEventListener("click", handleNewPost);
 
-  // History actions
   $("historySearch").addEventListener("input", renderHistory);
   $("historyDateFilter").addEventListener("input", renderHistory);
   $("historyList").addEventListener("click", handleHistoryAction);
 
-  // Settings actions
   $("inputLogoFile").addEventListener("change", handleLogoFileChange);
   $("btnResetLogo").addEventListener("click", handleResetLogo);
   $("btnSaveSettings").addEventListener("click", handleSaveSettings);
@@ -1665,6 +1697,7 @@ function initApp() {
   applyBranding();
   bindEvents();
   setupMobileScrollNav();
+  setupKeyboardShortcuts();
   renderSettingsForm();
 
   const draft = loadDraftLocal();

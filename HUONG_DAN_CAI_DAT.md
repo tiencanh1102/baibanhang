@@ -1,17 +1,12 @@
-# Hướng Dẫn Cập Nhật WebApp Quỳnh Mèo (V2)
+# Hướng Dẫn Cập Nhật WebApp Quỳnh Mèo (V3)
 
-## Cấu trúc thư mục đẩy lên GitHub (Cloudflare Pages)
-Đẩy **giữ nguyên cấu trúc** các file/thư mục sau lên thư mục gốc Repository GitHub của bạn:
+## Các file đẩy lên GitHub (Cloudflare Pages)
+Giải nén và tải đè **giữ nguyên cấu trúc** vào thư mục gốc Repository GitHub của bạn:
 - `index.html`
 - `styles.css`
 - `app.js`
-- `logo.png` *(Logo mèo Quỳnh đáng yêu mặc định)*
-- `functions/api/gas.js` *(Bắt buộc giữ đúng đường dẫn `functions/api/gas.js` để Cloudflare Pages tự nhận biến bí mật `GAS_SCRIPT_URL`)*
+- `logo.png`
+- `functions/api/gas.js` *(kết nối trực tiếp biến bí mật `GAS_SCRIPT_URL` đã cài sẵn trên Cloudflare Pages)*
 
-> **Lưu ý về Cloudflare Pages Secret:**
-> Bạn đã cài sẵn biến Secret `GAS_SCRIPT_URL` trong **Cloudflare Pages → Settings → Variables and secrets**. Khi đẩy thư mục `functions/api/gas.js` lên GitHub, Cloudflare sẽ tự động tạo endpoint `/api/gas` bảo mật giúp mọi thiết bị mới truy cập tự kết nối ngay mà không cần điền link.
-
-## Cập nhật Google Apps Script (V2 — tự dò model AI + hỗ trợ Sz 4XL)
-1. Mở Google Sheet → **Tiện ích mở rộng → Apps Script**.
-2. Dán nội dung file `google-apps-script/Code.gs` vào và bấm **Lưu**.
-3. Bấm **Triển khai → Quản lý các mục triển khai → Sửa (cây bút) → Phiên bản mới → Triển khai** (giữ nguyên URL cũ, không cần sửa `GAS_SCRIPT_URL` trên Cloudflare).
+## Lưu ý Google Apps Script
+Nếu bạn đã cập nhật `google-apps-script/Code.gs` bản V2 (tự dò model AI + hỗ trợ `Sz 4XL`) thì **không cần làm lại Apps Script**. Nếu chưa, hãy copy file `google-apps-script/Code.gs` vào Apps Script rồi chọn **Triển khai → Quản lý các mục triển khai → Sửa → Phiên bản mới → Triển khai**.
