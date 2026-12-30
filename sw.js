@@ -1,4 +1,4 @@
-const CACHE_NAME = "quynh-meo-studio-v5";
+const CACHE_NAME = "quynh-meo-studio-v6";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -8,8 +8,6 @@ const STATIC_ASSETS = [
   "./logo.png",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
-  "./assets/cat-heart.png",
-  "./assets/cat-cute.png",
   "./assets/cat-lucky.png"
 ];
 

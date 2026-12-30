@@ -82,6 +82,8 @@ const state = {
   syncTimer: null,
   retryTimer: null,
   aiBusy: false,
+  aiAbortController: null,
+  aiCancelled: false,
   catModalTimer: null,
   catCountdownInterval: null,
   activePreset: "order_4_5", // order_4_5 | gom_nhanh | co_san | sale_xa_kho
@@ -732,13 +734,14 @@ function loadDraftLocal() {
 
 // ==================== BACKEND API CALLER ====================
 
-async function callBackendApi(payload) {
+async function callBackendApi(payload, signal = null) {
   const response = await fetch(API_ENDPOINT, {
     method: "POST",
     headers: {
       "Content-Type": "application/json;charset=utf-8"
     },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal: signal || undefined
   });
 
   const text = await response.text();
@@ -746,6 +749,9 @@ async function callBackendApi(payload) {
   try {
     json = JSON.parse(text);
   } catch (_) {
+    if (response.status === 524) {
+      throw new Error("Google Apps Script phản hồi quá lâu (HTTP 524). Bấm lại hoặc kiểm tra GEMINI_API_KEY / thử lại.");
+    }
     throw new Error(`Máy chủ không trả về JSON hợp lệ (HTTP ${response.status}).`);
   }
 
@@ -821,6 +827,9 @@ async function handleAiAnalyze() {
   applyParsedToForm(regexParsed, rawText);
 
   const style = $("aiStyleSelect").value;
+  const controller = new AbortController();
+  state.aiAbortController = controller;
+  state.aiCancelled = false;
   setAiLoading(true);
   setCatModalOpen(true);
   setAiFeedback("");
@@ -831,7 +840,7 @@ async function handleAiAnalyze() {
       rawText,
       regexDraft: regexParsed,
       style
-    });
+    }, controller.signal);
 
     const aiData = res.data || {};
     const combined = {
@@ -868,9 +877,16 @@ async function handleAiAnalyze() {
     showToast("Đã soạn xong bài bán hàng!", "success");
     showMobileJumpHint();
   } catch (err) {
-    setAiFeedback(`Lỗi gọi AI: ${err.message}`, "error");
-    showToast("Không gọi được AI: " + err.message, "error");
+    if (state.aiCancelled || (err && err.name === "AbortError")) {
+      setAiFeedback("Đã dừng soạn bài theo yêu cầu.", "info");
+      showToast("Đã dừng soạn bài.");
+    } else {
+      setAiFeedback(`Lỗi gọi AI: ${err.message}`, "error");
+      showToast("Không gọi được AI: " + err.message, "error");
+    }
   } finally {
+    state.aiAbortController = null;
+    state.aiCancelled = false;
     setCatModalOpen(false);
     setAiLoading(false);
   }
@@ -886,6 +902,9 @@ async function handleAiRewriteOnly() {
   }
 
   const style = $("aiStyleSelect").value;
+  const controller = new AbortController();
+  state.aiAbortController = controller;
+  state.aiCancelled = false;
   setAiLoading(true);
   setCatModalOpen(true);
 
@@ -896,7 +915,7 @@ async function handleAiRewriteOnly() {
       description: sourceDesc,
       rawText: formData.rawInput,
       style
-    });
+    }, controller.signal);
 
     if (res.salesCopy) {
       $("salesCopy").value = res.salesCopy.trim();
@@ -905,11 +924,30 @@ async function handleAiRewriteOnly() {
       showMobileJumpHint();
     }
   } catch (err) {
-    showToast("Lỗi viết lại AI: " + err.message, "error");
+    if (state.aiCancelled || (err && err.name === "AbortError")) {
+      showToast("Đã dừng soạn bài.");
+    } else {
+      showToast("Lỗi viết lại AI: " + err.message, "error");
+    }
   } finally {
+    state.aiAbortController = null;
+    state.aiCancelled = false;
     setCatModalOpen(false);
     setAiLoading(false);
   }
+}
+
+function stopAiGeneration() {
+  state.aiCancelled = true;
+  if (state.aiAbortController) {
+    try {
+      state.aiAbortController.abort();
+    } catch (_) {}
+  }
+  setCatModalOpen(false);
+  setAiLoading(false);
+  setAiFeedback("Đã dừng soạn bài.", "info");
+  showToast("Đã dừng soạn bài.");
 }
 
 function setAiLoading(loading) {
@@ -917,6 +955,8 @@ function setAiLoading(loading) {
   $("btnAiAnalyze").disabled = loading;
   $("btnAiRewriteOnly").disabled = loading;
   $("btnAiAnalyzeLabel").textContent = loading ? "Đang soạn bài..." : "Nhận diện & Viết lại AI";
+  const stopBtn = $("btnStopAi");
+  if (stopBtn) stopBtn.classList.toggle("hidden", !loading);
 }
 
 // ==================== COPY, SAVE, HISTORY ====================
@@ -1977,6 +2017,8 @@ function bindEvents() {
   $("btnQuickParse").addEventListener("click", handleQuickParse);
   $("btnAiAnalyze").addEventListener("click", handleAiAnalyze);
   $("btnAiRewriteOnly").addEventListener("click", handleAiRewriteOnly);
+  $("btnStopAi").addEventListener("click", stopAiGeneration);
+  $("btnStopAiModal").addEventListener("click", stopAiGeneration);
 
   $("btnMobileJumpPreview").addEventListener("click", () => {
     $("btnMobileJumpPreview").classList.add("hidden");
