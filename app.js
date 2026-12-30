@@ -37,6 +37,7 @@ const DEFAULT_CODE_MAP = {
 
 const DEFAULT_SETTINGS = {
   appTitle: "Quỳnh Mèo • Soạn Bài",
+  fbAuthorName: "Quynh Duongtu",
   appLogo: "",
   shippingText: "🛵Cước 15-20k theo thực tế gửi, từ 3sp/set",
   colorNote: "Sp thực tế có thể đậm hoặc nhạt hơn ảnh do góc chụp hoặc do hiệu ứng ánh sáng.",
@@ -45,6 +46,15 @@ const DEFAULT_SETTINGS = {
   contactText: "🏫 Ib Quỳnh 🔜 0944721976",
   dividerText: "----------------🌼🌼🌼----------------",
   unicodeBoldDefault: false,
+  autoSaveOnCopy: true,
+  extraPresets: {
+    gomDelivery: "🚚 Hàng về sau 1-2 tuần (hoặc có thể sớm hơn)",
+    sanShipping: "🛵Ship đồng giá 20-25k toàn quốc (freeship từ 3sp)",
+    sanStatus: "📦 Hàng có sẵn — ship ngay trong ngày",
+    saleShipping: "🛵Cước 15-20k theo thực tế gửi",
+    saleNote: "🔥 Hàng sale xả kho số lượng có hạn, không giữ đơn quá 24h.",
+    saleDelivery: "⚡ Chốt nhanh kẻo hết — giao hàng trong 1-3 ngày"
+  },
   codeMap: { ...DEFAULT_CODE_MAP },
   updatedAt: 0
 };
@@ -71,7 +81,12 @@ const state = {
   isSyncing: false,
   syncTimer: null,
   retryTimer: null,
-  aiBusy: false
+  aiBusy: false,
+  catModalTimer: null,
+  catCountdownInterval: null,
+  activePreset: "order_4_5", // order_4_5 | gom_nhanh | co_san | sale_xa_kho
+  activeBatchFilter: "", // "" = tất cả, hoặc "01/01", "__co_san__", "__khac__"
+  deferredPwaPrompt: null
 };
 
 // ==================== DOM HELPERS ====================
@@ -130,13 +145,55 @@ function setAiFeedback(message, type = "info") {
   box.textContent = message;
 }
 
-// ==================== CUTE CAT AI LOADING MODAL ====================
+// ==================== CUTE CAT AI LOADING MODAL (5s AUTO-HIDE + CLOSE X) ====================
+
+function clearCatModalTimers() {
+  if (state.catModalTimer) {
+    clearTimeout(state.catModalTimer);
+    state.catModalTimer = null;
+  }
+  if (state.catCountdownInterval) {
+    clearInterval(state.catCountdownInterval);
+    state.catCountdownInterval = null;
+  }
+}
 
 function setCatModalOpen(isOpen) {
   const modal = $("aiCatModal");
   if (!modal) return;
-  modal.classList.toggle("hidden", !isOpen);
-  document.body.style.overflow = isOpen ? "hidden" : "";
+  clearCatModalTimers();
+
+  if (!isOpen) {
+    modal.classList.add("hidden");
+    document.body.style.overflow = "";
+    const bar = $("catProgressBar");
+    if (bar) bar.classList.remove("running");
+    return;
+  }
+
+  modal.classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+
+  const bar = $("catProgressBar");
+  if (bar) {
+    bar.classList.remove("running");
+    void bar.offsetWidth;
+    bar.classList.add("running");
+  }
+
+  let remaining = 5;
+  const numEl = $("catCountdownNum");
+  if (numEl) numEl.textContent = String(remaining);
+
+  state.catCountdownInterval = setInterval(() => {
+    remaining = Math.max(0, remaining - 1);
+    if (numEl) numEl.textContent = String(remaining);
+  }, 1000);
+
+  // Tự động ẩn sau đúng 5 giây (AI vẫn tiếp tục chạy nền nếu cần thêm vài giây)
+  state.catModalTimer = setTimeout(() => {
+    setCatModalOpen(false);
+  }, 5000);
 }
 
 // ==================== THEME (LIGHT / DARK) ====================
@@ -175,8 +232,9 @@ function applyBranding() {
   if (titleEl) titleEl.textContent = title;
   document.title = title;
 
+  const fbName = (state.settings.fbAuthorName || DEFAULT_SETTINGS.fbAuthorName).trim();
   const previewAuthor = $("previewAuthorName");
-  if (previewAuthor) previewAuthor.textContent = title;
+  if (previewAuthor) previewAuthor.textContent = fbName;
 
   const applyLogoToImg = (imgEl) => {
     if (!imgEl) return;
@@ -451,6 +509,7 @@ function readFormData() {
   const closeYear = $("closeYear").value.trim() || String(new Date().getFullYear());
 
   return {
+    preset: state.activePreset || "order_4_5",
     rawInput: $("rawInput").value,
     productName: $("productName").value.trim(),
     productCode: $("productCode").value.trim(),
@@ -481,6 +540,7 @@ function readFormData() {
 
 function writeFormData(data) {
   if (!data) return;
+  setActivePreset(data.preset || "order_4_5", false);
   if (typeof data.rawInput === "string") $("rawInput").value = data.rawInput;
   $("productName").value = data.productName || "";
   $("productCode").value = data.productCode || "";
@@ -543,13 +603,58 @@ function computeHashtags(formData, settings = state.settings) {
   };
 }
 
+function setActivePreset(presetId, shouldRender = true) {
+  const valid = ["order_4_5", "gom_nhanh", "co_san", "sale_xa_kho"];
+  state.activePreset = valid.includes(presetId) ? presetId : "order_4_5";
+  document.querySelectorAll(".preset-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.preset === state.activePreset);
+  });
+  if (shouldRender) renderPreview();
+}
+
+function getPresetConfig(presetId, settings = state.settings) {
+  const extra = { ...DEFAULT_SETTINGS.extraPresets, ...(settings.extraPresets || {}) };
+  switch (presetId) {
+    case "gom_nhanh":
+      return {
+        shipping: settings.shippingText,
+        orderNote: settings.orderNote,
+        showCloseDate: true,
+        delivery: extra.gomDelivery
+      };
+    case "co_san":
+      return {
+        shipping: extra.sanShipping,
+        orderNote: "",
+        showCloseDate: false,
+        delivery: extra.sanStatus
+      };
+    case "sale_xa_kho":
+      return {
+        shipping: extra.saleShipping,
+        orderNote: extra.saleNote,
+        showCloseDate: false,
+        delivery: extra.saleDelivery
+      };
+    default:
+      // Mặc định: Order 4-5 tuần — giữ nguyên 100% biểu mẫu hiện nay
+      return {
+        shipping: settings.shippingText,
+        orderNote: settings.orderNote,
+        showCloseDate: true,
+        delivery: settings.deliveryText
+      };
+  }
+}
+
 function buildFinalPost(formData, settings = state.settings) {
   const lines = [];
+  const preset = getPresetConfig(formData.preset || "order_4_5", settings);
 
   const upperTitle = (formData.productName || "TÊN SẢN PHẨM").toUpperCase();
   lines.push(formData.unicodeBold ? toUnicodeBold(upperTitle) : upperTitle);
   lines.push(`💰Chỉ: ${formData.price || "..."}`);
-  lines.push(normalizeShippingText(formData.overrideShipping || settings.shippingText));
+  lines.push(normalizeShippingText(formData.overrideShipping || preset.shipping));
   lines.push("");
 
   if (formData.salesCopy) {
@@ -573,11 +678,13 @@ function buildFinalPost(formData, settings = state.settings) {
   }
 
   if (settings.colorNote) lines.push(settings.colorNote);
-  if (settings.orderNote) lines.push(settings.orderNote);
+  if (preset.orderNote) lines.push(preset.orderNote);
   lines.push("");
 
-  lines.push(`⏰ Chốt order đến hết ngày ${formData.closeDate || "..."}`);
-  lines.push(formData.overrideDelivery || settings.deliveryText);
+  if (preset.showCloseDate) {
+    lines.push(`⏰ Chốt order đến hết ngày ${formData.closeDate || "..."}`);
+  }
+  lines.push(formData.overrideDelivery || preset.delivery);
   lines.push(formData.overrideContact || settings.contactText);
 
   if (settings.dividerText) {
@@ -586,7 +693,7 @@ function buildFinalPost(formData, settings = state.settings) {
 
   const tags = computeHashtags(formData, settings);
   if (tags.name) lines.push(tags.name);
-  if (tags.date) lines.push(tags.date);
+  if (preset.showCloseDate && tags.date) lines.push(tags.date);
   if (tags.code) lines.push(tags.code);
 
   return lines.join("\n");
@@ -814,6 +921,14 @@ function setAiLoading(loading) {
 
 // ==================== COPY, SAVE, HISTORY ====================
 
+function updateCopyButtonLabel() {
+  const autoSave = $("toggleAutoSaveOnCopy") ? $("toggleAutoSaveOnCopy").checked : true;
+  const label = $("btnCopyLabel");
+  if (label) {
+    label.textContent = autoSave ? "Sao chép & Lưu lịch sử" : "Sao chép bài viết";
+  }
+}
+
 async function handleCopyPost() {
   const text = $("postPreview").textContent;
   if (!text.trim()) {
@@ -821,9 +936,10 @@ async function handleCopyPost() {
     return;
   }
 
+  let copied = false;
   try {
     await navigator.clipboard.writeText(text);
-    onCopySuccess();
+    copied = true;
   } catch (_) {
     const ta = document.createElement("textarea");
     ta.value = text;
@@ -833,25 +949,36 @@ async function handleCopyPost() {
     ta.select();
     document.execCommand("copy");
     ta.remove();
-    onCopySuccess();
+    copied = true;
+  }
+
+  if (copied) {
+    const autoSave = $("toggleAutoSaveOnCopy") ? $("toggleAutoSaveOnCopy").checked : false;
+    let savedNow = false;
+    if (autoSave) {
+      const formData = readFormData();
+      if (formData.productName || formData.salesCopy) {
+        savedNow = handleSaveHistory(true);
+      }
+    }
+    onCopySuccess(savedNow);
   }
 }
 
-function onCopySuccess() {
+function onCopySuccess(savedNow = false) {
   const btnLabel = $("btnCopyLabel");
-  const prev = btnLabel.textContent;
-  btnLabel.textContent = "Đã sao chép!";
-  showToast("Đã sao chép bài viết hoàn thiện!", "success");
+  btnLabel.textContent = savedNow ? "Đã sao chép & Lưu!" : "Đã sao chép!";
+  showToast(savedNow ? "Đã sao chép & tự động lưu vào lịch sử!" : "Đã sao chép bài viết hoàn thiện!", "success");
   setTimeout(() => {
-    btnLabel.textContent = prev;
-  }, 1500);
+    updateCopyButtonLabel();
+  }, 1600);
 }
 
-function handleSaveHistory() {
+function handleSaveHistory(silent = false) {
   const formData = readFormData();
   if (!formData.productName && !formData.salesCopy) {
-    showToast("Vui lòng nhập ít nhất Tên sản phẩm hoặc Mô tả trước khi lưu.", "warning");
-    return;
+    if (!silent) showToast("Vui lòng nhập ít nhất Tên sản phẩm hoặc Mô tả trước khi lưu.", "warning");
+    return false;
   }
 
   const now = Date.now();
@@ -869,7 +996,7 @@ function handleSaveHistory() {
         updatedAt: now,
         deletedAt: 0
       };
-      showToast("Đã cập nhật bài viết trong lịch sử!", "success");
+      if (!silent) showToast("Đã cập nhật bài viết trong lịch sử!", "success");
     }
   } else {
     const newRecord = {
@@ -884,7 +1011,7 @@ function handleSaveHistory() {
     state.posts.unshift(newRecord);
     state.editingId = newRecord.id;
     updateEditingUI();
-    showToast("Đã lưu vào lịch sử!", "success");
+    if (!silent) showToast("Đã lưu vào lịch sử!", "success");
   }
 
   state.hasLocalChanges = true;
@@ -894,6 +1021,7 @@ function handleSaveHistory() {
   if (!state.uploadLocked && state.syncPhase === "two_way") {
     runTwoWaySync(false, "up");
   }
+  return true;
 }
 
 function handleNewPost() {
@@ -941,15 +1069,33 @@ function getActivePosts() {
     .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
 }
 
-function renderHistory() {
-  const activePosts = getActivePosts();
-  $("historyCountBadge").textContent = String(activePosts.length);
+function getBatchKeyForPost(item) {
+  const d = item.data || {};
+  if (d.preset === "co_san") return "__co_san__";
+  if (d.preset === "sale_xa_kho") return "__sale__";
+  const cd = String(d.closeDate || "").trim();
+  return cd || "__khac__";
+}
 
+function getBatchLabel(key) {
+  if (key === "") return "Tất cả";
+  if (key === "__co_san__") return "Hàng có sẵn";
+  if (key === "__sale__") return "Sale xả kho";
+  if (key === "__khac__") return "Chưa có ngày chốt";
+  return `Chốt ${key}`;
+}
+
+function getFilteredHistoryPosts() {
+  const activePosts = getActivePosts();
   const q = ($("historySearch").value || "").trim().toLowerCase();
   const dateFilter = ($("historyDateFilter").value || "").trim();
+  const batchKey = state.activeBatchFilter || "";
 
-  const filtered = activePosts.filter((item) => {
+  return activePosts.filter((item) => {
     const d = item.data || {};
+    if (batchKey && getBatchKeyForPost(item) !== batchKey) {
+      return false;
+    }
     if (dateFilter && !(d.closeDate || "").includes(dateFilter)) {
       return false;
     }
@@ -966,13 +1112,73 @@ function renderHistory() {
       .toLowerCase();
     return hay.includes(q);
   });
+}
+
+function renderBatchChips(activePosts) {
+  const bar = $("historyBatchBar");
+  if (!bar) return;
+
+  const counts = new Map();
+  for (const item of activePosts) {
+    const k = getBatchKeyForPost(item);
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+
+  // Nếu đợt đang lọc không còn bài nào -> quay về Tất cả
+  if (state.activeBatchFilter && !counts.has(state.activeBatchFilter)) {
+    state.activeBatchFilter = "";
+  }
+
+  const keys = Array.from(counts.keys());
+  const chips = [
+    `<button type="button" class="batch-chip${state.activeBatchFilter === "" ? " active" : ""}" data-batch="">
+      <span>Tất cả</span>
+      <span class="batch-chip-count">${activePosts.length}</span>
+    </button>`
+  ];
+
+  for (const key of keys) {
+    const isActive = state.activeBatchFilter === key;
+    chips.push(`
+      <button type="button" class="batch-chip${isActive ? " active" : ""}" data-batch="${escapeHtml(key)}">
+        <span>${escapeHtml(getBatchLabel(key))}</span>
+        <span class="batch-chip-count">${counts.get(key)}</span>
+      </button>
+    `);
+  }
+
+  bar.innerHTML = chips.join("");
+}
+
+function getOldPostsOver30Days() {
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  return getActivePosts().filter((p) => Number(p.updatedAt || p.createdAt || 0) < cutoff);
+}
+
+function renderHistory() {
+  const activePosts = getActivePosts();
+  $("historyCountBadge").textContent = String(activePosts.length);
+  const mobileBadge = $("mobileHistoryCountBadge");
+  if (mobileBadge) mobileBadge.textContent = String(activePosts.length);
+
+  renderBatchChips(activePosts);
+
+  const q = ($("historySearch").value || "").trim().toLowerCase();
+  const dateFilter = ($("historyDateFilter").value || "").trim();
+  const filtered = getFilteredHistoryPosts();
+
+  const oldCount = getOldPostsOver30Days().length;
+  const pruneLabel = $("btnPruneOldLabel");
+  if (pruneLabel) {
+    pruneLabel.textContent = oldCount > 0 ? `Dọn >30 ngày (${oldCount})` : "Dọn bài >30 ngày";
+  }
 
   const todayStr = new Date().toLocaleDateString("vi-VN");
   const todayCount = activePosts.filter((p) => new Date(p.createdAt || p.updatedAt).toLocaleDateString("vi-VN") === todayStr).length;
   $("historyStats").innerHTML = `
     <span class="stat-chip">Tổng bài: <strong>${activePosts.length}</strong></span>
     <span class="stat-chip">Hôm nay: <strong>${todayCount}</strong></span>
-    ${q || dateFilter ? `<span class="stat-chip">Đang lọc: <strong>${filtered.length}</strong></span>` : ""}
+    ${(q || dateFilter || state.activeBatchFilter) ? `<span class="stat-chip">Đang lọc: <strong>${filtered.length}</strong></span>` : ""}
   `;
 
   const listEl = $("historyList");
@@ -1072,10 +1278,139 @@ function handleHistoryAction(e) {
   }
 }
 
+function csvCell(val) {
+  const s = String(val == null ? "" : val).replace(/"/g, '""');
+  return `"${s}"`;
+}
+
+function handleExportBatchCsv() {
+  const list = getFilteredHistoryPosts();
+  if (!list.length) {
+    showToast("Không có bài viết nào trong danh sách đang lọc để xuất.", "warning");
+    return;
+  }
+
+  const headers = [
+    "STT",
+    "Đợt / Ngày chốt",
+    "Tên sản phẩm",
+    "Mã SP",
+    "Mã chữ",
+    "Giá",
+    "Bảng Size",
+    "Màu sắc",
+    "Ngày tạo",
+    "Nội dung bài đăng"
+  ];
+
+  const rows = list.map((item, idx) => {
+    const d = item.data || {};
+    const sz = d.sizes || {};
+    const sizeSummary = ["S", "M", "L", "XL", "2XL", "3XL", "4XL"]
+      .filter((k) => sz[k])
+      .map((k) => `${k}: ${sz[k]}`)
+      .concat(sz.other ? [sz.other] : [])
+      .join(" | ");
+    const batchText = getBatchLabel(getBatchKeyForPost(item));
+    const createdStr = new Date(item.createdAt || item.updatedAt).toLocaleString("vi-VN");
+    const codeTag = (item.hashtags && item.hashtags.code) || "";
+
+    return [
+      idx + 1,
+      batchText,
+      d.productName || "",
+      d.productCode || "",
+      codeTag,
+      d.price || "",
+      sizeSummary,
+      d.colorText || "",
+      createdStr,
+      item.finalPost || ""
+    ]
+      .map(csvCell)
+      .join(",");
+  });
+
+  // UTF-8 BOM để mở trực tiếp bằng Excel không bị lỗi font tiếng Việt
+  const csvContent = "\uFEFF" + [headers.map(csvCell).join(",")].concat(rows).join("\r\n");
+  const suffix = state.activeBatchFilter
+    ? state.activeBatchFilter.replace(/[^a-zA-Z0-9]/g, "-")
+    : ($("historyDateFilter").value.trim().replace(/[^0-9]/g, "-") || "tat-ca");
+
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `danh-sach-chot-${suffix}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(`Đã xuất ${list.length} bài ra file CSV (mở được bằng Excel)!`, "success");
+}
+
+async function handleCopyBatchSummary() {
+  const list = getFilteredHistoryPosts();
+  if (!list.length) {
+    showToast("Không có bài viết nào trong đợt đang chọn.", "warning");
+    return;
+  }
+
+  const heading = `📋 DANH SÁCH ${getBatchLabel(state.activeBatchFilter).toUpperCase()} (${list.length} sản phẩm)`;
+  const lines = [heading];
+  list.forEach((item, idx) => {
+    const d = item.data || {};
+    const codeTag = (item.hashtags && item.hashtags.code) ? ` ${item.hashtags.code}` : "";
+    lines.push(`${idx + 1}. ${(d.productName || "Chưa đặt tên").toUpperCase()} — ${d.price || "..."}${codeTag}`);
+  });
+  const text = lines.join("\n");
+
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  showToast(`Đã sao chép danh sách tóm tắt ${list.length} bài!`, "success");
+}
+
+function handlePruneOldPosts() {
+  const oldPosts = getOldPostsOver30Days();
+  if (!oldPosts.length) {
+    showToast("Không có bài viết nào cũ hơn 30 ngày cần dọn.", "info");
+    return;
+  }
+  if (!confirm(`Xóa ${oldPosts.length} bài viết đã lưu quá 30 ngày để Google Sheet luôn nhẹ và đồng bộ nhanh hơn?`)) {
+    return;
+  }
+  const now = Date.now();
+  const ids = new Set(oldPosts.map((p) => p.id));
+  state.posts.forEach((p) => {
+    if (ids.has(p.id)) {
+      p.deletedAt = now;
+      p.updatedAt = now;
+    }
+  });
+  if (state.editingId && ids.has(state.editingId)) {
+    state.editingId = null;
+    updateEditingUI();
+  }
+  state.hasLocalChanges = true;
+  persistPostsLocal();
+  renderHistory();
+  showToast(`Đã dọn ${oldPosts.length} bài quá 30 ngày!`, "success");
+  if (!state.uploadLocked && state.syncPhase === "two_way") {
+    runTwoWaySync(false, "up");
+  }
+}
+
 // ==================== SETTINGS UI ====================
 
 function renderSettingsForm() {
   $("cfgAppTitle").value = state.settings.appTitle || DEFAULT_SETTINGS.appTitle;
+  $("cfgFbAuthor").value = state.settings.fbAuthorName || DEFAULT_SETTINGS.fbAuthorName;
 
   const previewLogo = state.pendingLogo !== null
     ? (state.pendingLogo || DEFAULT_LOGO_SRC)
@@ -1088,6 +1423,13 @@ function renderSettingsForm() {
   $("cfgDelivery").value = state.settings.deliveryText || "";
   $("cfgContact").value = state.settings.contactText || "";
   $("cfgDivider").value = state.settings.dividerText || "";
+  const extra = { ...DEFAULT_SETTINGS.extraPresets, ...(state.settings.extraPresets || {}) };
+  $("cfgPresetGomDelivery").value = extra.gomDelivery || "";
+  $("cfgPresetSanShipping").value = extra.sanShipping || "";
+  $("cfgPresetSanStatus").value = extra.sanStatus || "";
+  $("cfgPresetSaleShipping").value = extra.saleShipping || "";
+  $("cfgPresetSaleNote").value = extra.saleNote || "";
+  $("cfgPresetSaleDelivery").value = extra.saleDelivery || "";
 
   const grid = $("codeMapGrid");
   const map = state.settings.codeMap || DEFAULT_CODE_MAP;
@@ -1147,6 +1489,7 @@ function handleSaveSettings() {
   state.settings = {
     ...state.settings,
     appTitle: $("cfgAppTitle").value.trim() || DEFAULT_SETTINGS.appTitle,
+    fbAuthorName: $("cfgFbAuthor").value.trim() || DEFAULT_SETTINGS.fbAuthorName,
     appLogo: nextLogo || "",
     shippingText: normalizeShippingText($("cfgShipping").value),
     colorNote: $("cfgColorNote").value.trim(),
@@ -1154,6 +1497,14 @@ function handleSaveSettings() {
     deliveryText: $("cfgDelivery").value.trim(),
     contactText: $("cfgContact").value.trim(),
     dividerText: $("cfgDivider").value.trim(),
+    extraPresets: {
+      gomDelivery: $("cfgPresetGomDelivery").value.trim() || DEFAULT_SETTINGS.extraPresets.gomDelivery,
+      sanShipping: normalizeShippingText($("cfgPresetSanShipping").value) || DEFAULT_SETTINGS.extraPresets.sanShipping,
+      sanStatus: $("cfgPresetSanStatus").value.trim() || DEFAULT_SETTINGS.extraPresets.sanStatus,
+      saleShipping: normalizeShippingText($("cfgPresetSaleShipping").value) || DEFAULT_SETTINGS.extraPresets.saleShipping,
+      saleNote: $("cfgPresetSaleNote").value.trim() || DEFAULT_SETTINGS.extraPresets.saleNote,
+      saleDelivery: $("cfgPresetSaleDelivery").value.trim() || DEFAULT_SETTINGS.extraPresets.saleDelivery
+    },
     codeMap: newCodeMap,
     updatedAt: Date.now()
   };
@@ -1196,8 +1547,9 @@ async function handleTestAndPull() {
 
   try {
     const ping = await callBackendApi({ action: "ping" });
-    const aiStatus = ping.hasGeminiKey
-      ? "Sẵn sàng (đã có GEMINI_API_KEY)"
+    const keyCount = Number(ping.keyCount || (ping.hasGeminiKey ? 1 : 0));
+    const aiStatus = keyCount > 0
+      ? `Sẵn sàng (${keyCount} khóa Gemini API${keyCount > 1 ? " — tự chuyển khi hết lượt" : ""})`
       : "Chưa có GEMINI_API_KEY trong Apps Script";
 
     infoBox.className = "connection-info ok";
@@ -1221,9 +1573,12 @@ function sanitizeLoadedSettings(raw) {
   const merged = {
     ...cloneObj(DEFAULT_SETTINGS),
     ...(raw || {}),
+    extraPresets: { ...DEFAULT_SETTINGS.extraPresets, ...((raw && raw.extraPresets) || {}) },
     codeMap: { ...DEFAULT_CODE_MAP, ...((raw && raw.codeMap) || {}) }
   };
   merged.shippingText = normalizeShippingText(merged.shippingText);
+  if (typeof merged.autoSaveOnCopy !== "boolean") merged.autoSaveOnCopy = true;
+  if (!merged.fbAuthorName) merged.fbAuthorName = DEFAULT_SETTINGS.fbAuthorName;
   return merged;
 }
 
@@ -1493,12 +1848,17 @@ function switchView(viewName) {
   $("navHistory").classList.toggle("active", viewName === "history");
   $("navSettings").classList.toggle("active", viewName === "settings");
 
+  const mEditor = $("mobileNavEditor");
+  const mHistory = $("mobileNavHistory");
+  if (mEditor) mEditor.classList.toggle("active", viewName === "editor");
+  if (mHistory) mHistory.classList.toggle("active", viewName === "history");
+
   $("viewEditor").classList.toggle("active", viewName === "editor");
   $("viewHistory").classList.toggle("active", viewName === "history");
   $("viewSettings").classList.toggle("active", viewName === "settings");
 
-  const bottomNav = $("mainNavTabs");
-  if (bottomNav) bottomNav.classList.remove("nav-hidden");
+  const bottomDock = $("mobileBottomNav");
+  if (bottomDock) bottomDock.classList.remove("dock-hidden");
   if (viewName !== "editor") {
     $("btnMobileJumpPreview").classList.add("hidden");
   }
@@ -1511,8 +1871,8 @@ function switchView(viewName) {
 }
 
 function setupMobileScrollNav() {
-  const nav = $("mainNavTabs");
-  if (!nav) return;
+  const dock = $("mobileBottomNav");
+  if (!dock) return;
 
   let lastScrollY = window.scrollY || 0;
   let ticking = false;
@@ -1523,14 +1883,16 @@ function setupMobileScrollNav() {
 
     if (window.innerWidth <= 768) {
       if (currentY <= 30) {
-        nav.classList.remove("nav-hidden");
+        dock.classList.remove("dock-hidden");
       } else if (delta > 6 && currentY > 56) {
-        nav.classList.add("nav-hidden");
+        // Vuốt lên (nội dung chạy xuống) -> ẩn thanh 2 tab
+        dock.classList.add("dock-hidden");
       } else if (delta < -6) {
-        nav.classList.remove("nav-hidden");
+        // Vuốt xuống (nội dung chạy lên) -> hiện lại thanh 2 tab
+        dock.classList.remove("dock-hidden");
       }
     } else {
-      nav.classList.remove("nav-hidden");
+      dock.classList.remove("dock-hidden");
     }
 
     lastScrollY = currentY;
@@ -1550,7 +1912,7 @@ function setupMobileScrollNav() {
 
   window.addEventListener("resize", () => {
     if (window.innerWidth > 768) {
-      nav.classList.remove("nav-hidden");
+      dock.classList.remove("dock-hidden");
     }
   });
 }
@@ -1559,6 +1921,10 @@ function setupMobileScrollNav() {
 
 function setupKeyboardShortcuts() {
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("aiCatModal").classList.contains("hidden")) {
+      setCatModalOpen(false);
+      return;
+    }
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) return;
 
@@ -1582,7 +1948,11 @@ function setupKeyboardShortcuts() {
 function bindEvents() {
   $("navEditor").addEventListener("click", () => switchView("editor"));
   $("navHistory").addEventListener("click", () => switchView("history"));
+  $("mobileNavEditor").addEventListener("click", () => switchView("editor"));
+  $("mobileNavHistory").addEventListener("click", () => switchView("history"));
   $("navSettings").addEventListener("click", () => switchView("settings"));
+  $("btnCloseCatModal").addEventListener("click", () => setCatModalOpen(false));
+  $("catModalBackdrop").addEventListener("click", () => setCatModalOpen(false));
   $("btnThemeToggle").addEventListener("click", toggleTheme);
 
   $("btnManualSync").addEventListener("click", () => {
@@ -1689,6 +2059,65 @@ function bindEvents() {
   $("btnTestAndPull").addEventListener("click", handleTestAndPull);
   $("btnExportJson").addEventListener("click", handleExportJson);
   $("inputImportJson").addEventListener("change", handleImportJson);
+
+  // V5: Preset bar clicks
+  document.querySelectorAll(".preset-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setActivePreset(btn.dataset.preset, true);
+    });
+  });
+
+  // V5: Auto-save on Copy toggle
+  $("toggleAutoSaveOnCopy").addEventListener("change", () => {
+    state.settings.autoSaveOnCopy = $("toggleAutoSaveOnCopy").checked;
+    persistSettingsLocal();
+    updateCopyButtonLabel();
+  });
+
+  // V5: History batch chips & batch tools
+  $("historyBatchBar").addEventListener("click", (e) => {
+    const chip = e.target.closest("button[data-batch]");
+    if (!chip) return;
+    state.activeBatchFilter = chip.dataset.batch || "";
+    renderHistory();
+  });
+  $("btnCopyBatchList").addEventListener("click", handleCopyBatchSummary);
+  $("btnExportBatchCsv").addEventListener("click", handleExportBatchCsv);
+  $("btnPruneOldPosts").addEventListener("click", handlePruneOldPosts);
+
+  // V5: PWA 1-tap install button
+  $("btnInstallPwa").addEventListener("click", async () => {
+    if (!state.deferredPwaPrompt) return;
+    state.deferredPwaPrompt.prompt();
+    const res = await state.deferredPwaPrompt.userChoice;
+    state.deferredPwaPrompt = null;
+    $("btnInstallPwa").classList.add("hidden");
+    if (res && res.outcome === "accepted") {
+      showToast("Đang cài ứng dụng Quỳnh Mèo lên màn hình chính!", "success");
+    }
+  });
+}
+
+function setupPwa() {
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    });
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    state.deferredPwaPrompt = e;
+    const btn = $("btnInstallPwa");
+    if (btn) btn.classList.remove("hidden");
+  });
+
+  window.addEventListener("appinstalled", () => {
+    state.deferredPwaPrompt = null;
+    const btn = $("btnInstallPwa");
+    if (btn) btn.classList.add("hidden");
+    showToast("Đã cài ứng dụng Quỳnh Mèo thành công!", "success");
+  });
 }
 
 function initApp() {
@@ -1698,6 +2127,9 @@ function initApp() {
   bindEvents();
   setupMobileScrollNav();
   setupKeyboardShortcuts();
+  setupPwa();
+  $("toggleAutoSaveOnCopy").checked = state.settings.autoSaveOnCopy !== false;
+  updateCopyButtonLabel();
   renderSettingsForm();
 
   const draft = loadDraftLocal();
