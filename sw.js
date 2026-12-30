@@ -1,4 +1,4 @@
-const CACHE_NAME = "quynh-meo-studio-v8";
+const CACHE_NAME = "quynh-meo-studio-v9";
 const STATIC_ASSETS = [
   "./",
   "./index.html",

@@ -109,13 +109,16 @@
                 <h2 class="card-title">Mô tả bài bán hàng</h2>
               </div>
 
-              <label class="toggle-wrap toggle-auto-ai" for="toggleAutoAiOnPaste" title="Bật để tự động gọi AI tóm tắt 2-3 dòng ngay khi bạn dán nội dung nguồn hàng">
-                <span class="toggle-label">Tự AI khi dán</span>
-                <span class="switch switch-sm">
-                  <input type="checkbox" id="toggleAutoAiOnPaste" />
-                  <span class="slider"></span>
-                </span>
-              </label>
+              <div class="card-actions-inline">
+                <button type="button" class="btn-ghost-sm" id="btnRestoreOriginalDesc" title="Khôi phục lại nguyên văn đoạn mô tả đã trích xuất từ nguồn hàng">Khôi phục gốc</button>
+                <label class="toggle-wrap toggle-auto-ai" for="toggleAutoAiOnPaste" title="Bật để tự động gọi AI tóm tắt 2-3 dòng ngay khi bạn dán nội dung nguồn hàng">
+                  <span class="toggle-label">Tự AI khi dán</span>
+                  <span class="switch switch-sm">
+                    <input type="checkbox" id="toggleAutoAiOnPaste" />
+                    <span class="slider"></span>
+                  </span>
+                </label>
+              </div>
             </div>
 
             <div class="card-body">
@@ -125,8 +128,8 @@
                 <div class="style-picker">
                   <label for="aiStyleSelect" class="inline-label">Kiểu viết:</label>
                   <select id="aiStyleSelect" class="select-compact">
-                    <option value="ngan_gon">Ngắn gọn 2-3 dòng (mặc định)</option>
-                    <option value="tu_nhien">Tự nhiên, thu hút</option>
+                    <option value="tu_nhien" selected="selected">Tự nhiên, thu hút (mặc định)</option>
+                    <option value="ngan_gon">Ngắn gọn, súc tích</option>
                     <option value="de_thuong">Dễ thương, nữ tính</option>
                     <option value="chat_lieu">Nhấn mạnh chất liệu &amp; form</option>
                   </select>
@@ -242,7 +245,11 @@
                   </div>
                   <div class="size-input-group">
                     <span class="size-tag">Sz 4XL</span>
-                    <input type="text" id="size4XL" class="input-size" placeholder="75-85kg" />
+                    <input type="text" id="size4XL" class="input-size" placeholder="75-95kg" />
+                  </div>
+                  <div class="size-input-group">
+                    <span class="size-tag">Sz 5XL</span>
+                    <input type="text" id="size5XL" class="input-size" placeholder="95-115kg" />
                   </div>
                 </div>
                 <div class="size-extra-row">

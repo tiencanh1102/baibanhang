@@ -92,7 +92,8 @@ const state = {
   catCountdownInterval: null,
   activePreset: "order_4_5",
   activeBatchFilter: "",
-  deferredPwaPrompt: null
+  deferredPwaPrompt: null,
+  originalExtractedDesc: ""
 };
 
 // ==================== DOM HELPERS ====================
@@ -358,7 +359,9 @@ function normalizeClosingDate(dayNum, monthNum, explicitYear) {
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const candidate = new Date(now.getFullYear(), m - 1, d);
-    year = candidate < todayStart ? now.getFullYear() + 1 : now.getFullYear();
+    const diffDays = (todayStart.getTime() - candidate.getTime()) / 86400000;
+    // Chỉ cộng sang năm sau khi ngày chốt lùi về quá khứ hơn 30 ngày (VD: tháng 12 chốt 01/01 -> năm sau; chốt 29/12 vẫn giữ năm nay)
+    year = diffDays > 30 ? now.getFullYear() + 1 : now.getFullYear();
   }
 
   return { closeDate: `${dd}/${mm}`, closeYear: String(year) };
@@ -372,6 +375,7 @@ function formatCloseDateDisplay(rawDate) {
 
 function normalizeSizeKey(rawKey) {
   const k = String(rawKey || "").toUpperCase();
+  if (k === "XXXXXL") return "5XL";
   if (k === "XXXXL") return "4XL";
   if (k === "XXXL") return "3XL";
   if (k === "XXL") return "2XL";
@@ -388,31 +392,15 @@ function cleanProductTitle(str) {
 /**
  * Ghép các dòng mô tả sạch sẽ, tránh lỗi dấu câu kiểu "ạ., "
  */
-function joinDescriptionLinesClean(linesArr) {
-  const parts = [];
-  for (const raw of linesArr || []) {
-    const s = String(raw || "").trim();
-    if (!s) continue;
-    parts.push(s);
-  }
-  if (!parts.length) return "";
-  let out = parts[0];
-  for (let i = 1; i < parts.length; i++) {
-    const prev = out.trim();
-    const next = parts[i];
-    if (/[.!?]$/.test(prev)) {
-      out = prev + " " + next;
-    } else if (/[,;:]$/.test(prev)) {
-      out = prev + " " + next;
-    } else {
-      out = prev + ". " + next;
-    }
-  }
-  return out;
-}
-
 /**
- * Bóc tách tự động toàn bộ thông tin nguồn hàng (tên, mã SP, giá, ngày chốt, size, màu, mô tả)
+ * Bóc tách tự động toàn bộ thông tin nguồn hàng:
+ * - Tên SP & Mã SP (gọt sạch dấu ngoặc/ký tự thừa cuối dòng)
+ * - Ngày chốt (tự tính năm thông minh theo ngưỡng 30 ngày)
+ * - Giá sản phẩm (từ #)
+ * - Bảng Size đầy đủ S -> 5XL (tự nối gọn nếu số cân nặng trong ngoặc bị ngắt xuống dòng)
+ * - Màu sắc
+ * - Mô tả bài bán hàng: trích xuất CHÍNH XÁC phần nằm bên dưới dòng giá và bên trên dòng Size
+ *   (nếu sản phẩm không có Size thì dừng ngay bên trên dòng Màu sắc / Lưu ý cố định)
  */
 function parseRawInputRegex(rawText) {
   const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
@@ -425,7 +413,7 @@ function parseRawInputRegex(rawText) {
     closeDate: "",
     closeYear: "",
     salesCopy: "",
-    sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", "4XL": "", other: "" },
+    sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", "4XL": "", "5XL": "", other: "" },
     colorText: ""
   };
 
@@ -463,35 +451,46 @@ function parseRawInputRegex(rawText) {
     extracted.closeYear = norm.closeYear;
   }
 
-  // 3. Giá sản phẩm (từ #)
-  const priceLine = lines.find((l) => /chỉ|giá/i.test(l) && /#/.test(l)) || lines.find((l) => /#\d/.test(l));
-  if (priceLine) {
-    const pm = priceLine.match(/(#[^\s,;|]+)/);
+  // 3. Dòng giá sản phẩm (ưu tiên dòng có CHỈ/GIÁ và #, fallback dòng có #số)
+  let priceLineIndex = lines.findIndex((l) => /chỉ|giá/i.test(l) && /#/.test(l));
+  if (priceLineIndex === -1) {
+    priceLineIndex = lines.findIndex((l) => /#\d/.test(l));
+  }
+  if (priceLineIndex !== -1) {
+    const pm = lines[priceLineIndex].match(/(#[^\s,;|]+)/);
     if (pm) extracted.price = pm[1].trim();
   } else {
     const fallbackPrice = text.match(/chỉ\s*[:\-]?\s*([^\s\n]+(?:\s*\/\s*[^\s\n]+)?)/i);
     if (fallbackPrice) extracted.price = fallbackPrice[1].trim();
   }
 
-  // 4. Bảng Size: S..4XL + Freesize / Size giày
-  const parenSizeRegex = /\(\s*(4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^)]+)\)/gi;
+  // 4. Bảng Size: tự nối gọn dấu xuống dòng nằm trong ngoặc đơn VD "(2XL: 75-\n82.5kg)" -> "(2XL: 75-82.5kg)"
+  const collapsedParens = text.replace(/\(([^()]+)\)/g, (full, inner) => {
+    const fixed = inner.replace(/\s*\n\s*/g, (match, offset, str) => {
+      const prevChar = str[offset - 1] || "";
+      return /[-–—]/.test(prevChar) ? "" : " ";
+    });
+    return "(" + fixed.trim() + ")";
+  });
+
+  const parenSizeRegex = /\(\s*(5XL|XXXXXL|4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^)]+)\)/gi;
   let sm;
-  while ((sm = parenSizeRegex.exec(text)) !== null) {
+  while ((sm = parenSizeRegex.exec(collapsedParens)) !== null) {
     const key = normalizeSizeKey(sm[1]);
     if (Object.prototype.hasOwnProperty.call(extracted.sizes, key)) {
       extracted.sizes[key] = sm[2].trim();
     }
   }
 
-  const lineSizeRegex = /(?:^|\n)\s*[-•*✅📏]?\s*(?:sz|size)?\s*(4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^\n(]+)/gi;
-  while ((sm = lineSizeRegex.exec(text)) !== null) {
+  const lineSizeRegex = /(?:^|\n)\s*[-•*✅📏📐]?\s*(?:sz|size)?\s*(5XL|XXXXXL|4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^\n(]+)/gi;
+  while ((sm = lineSizeRegex.exec(collapsedParens)) !== null) {
     const key = normalizeSizeKey(sm[1]);
     if (Object.prototype.hasOwnProperty.call(extracted.sizes, key) && !extracted.sizes[key]) {
       extracted.sizes[key] = sm[2].trim();
     }
   }
 
-  const hasLetterSize = ["S", "M", "L", "XL", "2XL", "3XL", "4XL"].some((k) => !!extracted.sizes[k]);
+  const hasLetterSize = ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"].some((k) => !!extracted.sizes[k]);
   if (!hasLetterSize) {
     const freeMatch = text.match(/free\s*size[^\n]*/i);
     if (freeMatch) {
@@ -523,34 +522,68 @@ function parseRawInputRegex(rawText) {
     } else {
       const genericColor = text.match(/(?:^|\n)\s*🌈?\s*(có\s+nhiều\s+màu[^\n]*|có\s+1\s+set[^\n]*|màu\s*(?:sắc)?\s*[:\-]\s*[^\n]+)/i);
       if (genericColor) {
-        extracted.colorText = genericColor[1].trim();
+        extracted.colorText = genericColor[1].trim().replace(/\.$/, "");
       }
     }
   }
 
-  // 6. Trích xuất Mô tả bài bán hàng
-  const quoteMatch = text.match(/["“]([\s\S]*?)["”]/);
-  if (quoteMatch) {
-    const descArr = quoteMatch[1]
-      .split("\n")
-      .map((l) => l.trim().replace(/^[-•*+✅✔✨👉]\s*/, ""))
-      .filter(Boolean);
-    extracted.salesCopy = joinDescriptionLinesClean(descArr);
+  // 6. TRÍCH XUẤT MÔ TẢ BÀI BÁN HÀNG:
+  // Lấy chính xác các dòng nằm BÊN DƯỚI dòng giá sản phẩm và BÊN TRÊN dòng Size
+  // (nếu không có dòng Size thì tự dừng ngay bên trên dòng Màu sắc / Lưu ý cố định)
+  let startIdx;
+  if (priceLineIndex !== -1) {
+    startIdx = priceLineIndex + 1;
   } else {
-    const descLines = [];
-    for (let i = 0; i < lines.length; i++) {
-      if (i === titleLineIndex) continue;
-      const l = lines[i];
-      if (l === priceLine) continue;
-      if (/^(?:⏰|🛵|🚛|🚚|🏫|🌈|📏)?\s*(?:chốt\s*(?:hàng|order|đơn)|cước\s*\d|size\s*[:\-]|sz\s*[:\-]|-\s*sz|có\s+\d+\s+màu|có\s+nhiều\s+màu|có\s+1\s+set|sp\s+thực\s+tế|hàng\s+order|hàng\s+về\s+sau|ib\s+|#|---)/i.test(l)) {
-        continue;
-      }
-      if (/chỉ\s*#|giá\s*#|hot\s*20\d\d|trendy|bestselling/i.test(l) && /#/.test(l)) continue;
-      const cleaned = l.replace(/^[✅✔✨👉•\-*+]+\s*/, "").trim();
-      if (cleaned.length >= 4) descLines.push(cleaned);
+    startIdx = titleLineIndex + 1;
+    while (
+      startIdx < lines.length &&
+      /^(?:⏰)?\s*chốt\s*(?:hàng|order|đơn)|^(?:🛵)?\s*cước\s*\d/i.test(lines[startIdx])
+    ) {
+      startIdx++;
     }
-    if (descLines.length) {
-      extracted.salesCopy = joinDescriptionLinesClean(descLines);
+  }
+
+  const isStopLine = (line) => {
+    const s = String(line || "").trim();
+    if (!s) return false;
+    // Dòng Size (ưu tiên dừng tại đây)
+    if (/^(?:📏|📐|[-•*✅])?\s*(?:size|sz)\s*[:\-–\s]/i.test(s)) return true;
+    if (/^\(\s*(?:5XL|4XL|3XL|2XL|XXL|XL|S|M|L)\s*[:\-–]/i.test(s)) return true;
+    if (/^free\s*size\b/i.test(s)) return true;
+    // Dòng Màu sắc (dừng khi sản phẩm không có Size)
+    if (/^(?:🌈)?\s*(?:có\s+(?:\d+|nhiều)\s+màu|có\s+1\s+màu|có\s+1\s+set|màu\s*(?:sắc)?\s*[:\-])/i.test(s)) return true;
+    // Dòng lưu ý cố định / liên hệ / hashtag
+    if (/^(?:🛵|🚛|🚚|⏰|🏫)?\s*(?:sp\s+thực\s+tế|hàng\s+order|hàng\s+về\s+sau|cước\s*\d|chốt\s*(?:hàng|order|đơn)|ib\s+|#|---)/i.test(s)) return true;
+    return false;
+  };
+
+  let endIdx = lines.length;
+  for (let i = startIdx; i < lines.length; i++) {
+    if (isStopLine(lines[i])) {
+      endIdx = i;
+      break;
+    }
+  }
+
+  const rawDescLines = lines.slice(startIdx, endIdx).filter(Boolean);
+  if (rawDescLines.length) {
+    // Giữ nguyên từng dòng mô tả trích xuất, chỉ bỏ dấu ngoặc kép bao ngoài nếu nguồn bọc "..."
+    const cleanedLines = rawDescLines.map((line, idx) => {
+      let s = line;
+      if (idx === 0) s = s.replace(/^["“]+/, "");
+      if (idx === rawDescLines.length - 1) s = s.replace(/["”]+$/, "");
+      return s.trim();
+    }).filter(Boolean);
+    extracted.salesCopy = cleanedLines.join("\n");
+  } else {
+    // Fallback cuối cùng nếu đoạn mô tả được bọc trong ngoặc kép ở vị trí khác
+    const quoteMatch = text.match(/["“]([\s\S]*?)["”]/);
+    if (quoteMatch) {
+      extracted.salesCopy = quoteMatch[1]
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .join("\n");
     }
   }
 
@@ -573,6 +606,7 @@ function readFormData() {
     closeDate,
     closeYear,
     salesCopy: $("salesCopy").value.trim(),
+    originalExtractedDesc: state.originalExtractedDesc || "",
     sizes: {
       S: $("sizeS").value.trim(),
       M: $("sizeM").value.trim(),
@@ -581,6 +615,7 @@ function readFormData() {
       "2XL": $("size2XL").value.trim(),
       "3XL": $("size3XL").value.trim(),
       "4XL": $("size4XL").value.trim(),
+      "5XL": $("size5XL").value.trim(),
       other: $("sizeOther").value.trim()
     },
     colorText: $("colorText").value.trim().replace(/^🌈\s*/, ""),
@@ -603,6 +638,9 @@ function writeFormData(data) {
   $("closeDate").value = data.closeDate || "";
   $("closeYear").value = data.closeYear || String(new Date().getFullYear());
   $("salesCopy").value = data.salesCopy || "";
+  if (typeof data.originalExtractedDesc === "string") {
+    state.originalExtractedDesc = data.originalExtractedDesc;
+  }
 
   const sz = data.sizes || {};
   $("sizeS").value = sz.S || "";
@@ -612,6 +650,7 @@ function writeFormData(data) {
   $("size2XL").value = sz["2XL"] || "";
   $("size3XL").value = sz["3XL"] || "";
   $("size4XL").value = sz["4XL"] || "";
+  $("size5XL").value = sz["5XL"] || "";
   $("sizeOther").value = sz.other || "";
 
   $("colorText").value = (data.colorText || "").replace(/^🌈\s*/, "");
@@ -712,7 +751,7 @@ function buildFinalPost(formData, settings = state.settings) {
     lines.push(formData.salesCopy);
   }
 
-  const sizeKeys = ["S", "M", "L", "XL", "2XL", "3XL", "4XL"];
+  const sizeKeys = ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"];
   for (const key of sizeKeys) {
     const val = formData.sizes && formData.sizes[key];
     if (val) {
@@ -850,6 +889,7 @@ function extractFromRawAndFill(rawText, showNotice = false) {
   const parsed = parseRawInputRegex(text);
   const current = readFormData();
 
+  state.originalExtractedDesc = parsed.salesCopy || "";
   writeFormData({
     ...current,
     rawInput: rawText,
@@ -859,6 +899,7 @@ function extractFromRawAndFill(rawText, showNotice = false) {
     closeDate: parsed.closeDate || "",
     closeYear: parsed.closeYear || String(new Date().getFullYear()),
     salesCopy: parsed.salesCopy || "",
+    originalExtractedDesc: parsed.salesCopy || "",
     sizes: {
       S: (parsed.sizes && parsed.sizes.S) || "",
       M: (parsed.sizes && parsed.sizes.M) || "",
@@ -867,6 +908,7 @@ function extractFromRawAndFill(rawText, showNotice = false) {
       "2XL": (parsed.sizes && parsed.sizes["2XL"]) || "",
       "3XL": (parsed.sizes && parsed.sizes["3XL"]) || "",
       "4XL": (parsed.sizes && parsed.sizes["4XL"]) || "",
+      "5XL": (parsed.sizes && parsed.sizes["5XL"]) || "",
       other: (parsed.sizes && parsed.sizes.other) || ""
     },
     colorText: parsed.colorText || ""
@@ -898,6 +940,23 @@ function handleQuickParse() {
   }
   extractFromRawAndFill(rawText, true);
   showMobileJumpHint();
+}
+
+function handleRestoreOriginalDesc() {
+  let orig = (state.originalExtractedDesc || "").trim();
+  if (!orig && $("rawInput").value.trim()) {
+    const parsed = parseRawInputRegex($("rawInput").value);
+    orig = (parsed.salesCopy || "").trim();
+    state.originalExtractedDesc = orig;
+  }
+  if (!orig) {
+    showToast("Chưa có đoạn mô tả gốc nào để khôi phục.", "warning");
+    return;
+  }
+  $("salesCopy").value = orig;
+  renderPreview();
+  setAiFeedback("Đã khôi phục nguyên văn đoạn mô tả gốc trích xuất từ nguồn hàng.", "info");
+  showToast("Đã khôi phục mô tả gốc!", "success");
 }
 
 /**
@@ -1189,6 +1248,7 @@ function handleSaveHistory(silent = false) {
 
 function handleNewPost() {
   state.editingId = null;
+  state.originalExtractedDesc = "";
   updateEditingUI();
   writeFormData({
     rawInput: "",
@@ -1198,7 +1258,7 @@ function handleNewPost() {
     closeDate: "",
     closeYear: String(new Date().getFullYear()),
     salesCopy: "",
-    sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", "4XL": "", other: "" },
+    sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", "4XL": "", "5XL": "", other: "" },
     colorText: "",
     overrideShipping: "",
     overrideDelivery: "",
@@ -1455,7 +1515,7 @@ function handleExportBatchCsv() {
   const rows = list.map((item, idx) => {
     const d = item.data || {};
     const sz = d.sizes || {};
-    const sizeSummary = ["S", "M", "L", "XL", "2XL", "3XL", "4XL"]
+    const sizeSummary = ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"]
       .filter((k) => sz[k])
       .map((k) => `${k}: ${sz[k]}`)
       .concat(sz.other ? [sz.other] : [])
@@ -2167,6 +2227,7 @@ function bindEvents() {
   $("btnQuickParse").addEventListener("click", handleQuickParse);
 
   // AI buttons inside Mô tả bài bán hàng
+  $("btnRestoreOriginalDesc").addEventListener("click", handleRestoreOriginalDesc);
   $("btnAiSummarize").addEventListener("click", () => handleAiSummarize(false));
   $("btnAiRewriteOnly").addEventListener("click", () => handleAiSummarize(true));
   $("btnStopAi").addEventListener("click", stopAiGeneration);
@@ -2203,6 +2264,7 @@ function bindEvents() {
     "size2XL",
     "size3XL",
     "size4XL",
+    "size5XL",
     "sizeOther",
     "colorText",
     "overrideShipping",
@@ -2235,7 +2297,7 @@ function bindEvents() {
   });
 
   $("btnClearSizes").addEventListener("click", () => {
-    ["sizeS", "sizeM", "sizeL", "sizeXL", "size2XL", "size3XL", "size4XL", "sizeOther"].forEach((id) => {
+    ["sizeS", "sizeM", "sizeL", "sizeXL", "size2XL", "size3XL", "size4XL", "size5XL", "sizeOther"].forEach((id) => {
       $(id).value = "";
     });
     renderPreview();
