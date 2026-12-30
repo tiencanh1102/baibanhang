@@ -1,20 +1,23 @@
 /* ==========================================================================
-   TRỢ LÝ VIẾT BÀI BÁN HÀNG — FRONTEND LOGIC & TWO-WAY CLOUD SYNC
+   TRỢ LÝ VIẾT BÀI BÁN HÀNG — FRONTEND V2
+   - Kết nối trực tiếp Cloudflare Pages Function (/api/gas) đọc Secret GAS_SCRIPT_URL
+   - Thiết bị mới: Tự khóa đồng bộ chiều lên -> Tải chiều xuống xong -> Mở 2 chiều 10s/lần
+   - Hỗ trợ Size S..4XL (trống tự ẩn), Logo & Tên tiêu đề đồng bộ máy chủ
+   - Chế độ Sáng/Tối & Thanh điều hướng dưới tự ẩn/hiện khi vuốt trên điện thoại
    ========================================================================== */
 
-// >>> TÙY CHỌN: Dán link Google Apps Script Web App của bạn vào đây trước khi
-// up lên GitHub để mọi thiết bị mới truy cập tự động kết nối & đồng bộ ngay!
-const DEFAULT_GAS_URL = "";
+const API_ENDPOINT = "/api/gas"; // Cloudflare Pages Function dùng biến GAS_SCRIPT_URL
+const DEFAULT_LOGO_SRC = "logo.png";
 
 const SYNC_INTERVAL_MS = 10000; // Đồng bộ hai chiều 10 giây/lần
 const INITIAL_PULL_RETRY_MS = 5000;
 
 const STORAGE_KEYS = {
-  GAS_URL: "sb_gas_url_v1",
-  SETTINGS: "sb_settings_v1",
-  POSTS: "sb_posts_v1",
-  DRAFT: "sb_draft_v1",
-  INIT_PREFIX: "sb_init_pulled_v1_"
+  SETTINGS: "sb_settings_v2",
+  POSTS: "sb_posts_v2",
+  DRAFT: "sb_draft_v2",
+  INIT_PULLED: "sb_init_pulled_v2",
+  THEME: "sb_theme_v1"
 };
 
 const DEFAULT_CODE_MAP = {
@@ -31,6 +34,8 @@ const DEFAULT_CODE_MAP = {
 };
 
 const DEFAULT_SETTINGS = {
+  appTitle: "Trợ Lý Viết Bài Bán Hàng",
+  appLogo: "", // Chuỗi rỗng = dùng logo.png mặc định (Logo mèo Quỳnh đáng yêu)
   shippingText: "🛵 Cước 15-20k theo thực tế gửi, từ 3sp/set",
   colorNote: "Sp thực tế có thể đậm hoặc nhạt hơn ảnh do góc chụp hoặc do hiệu ứng ánh sáng.",
   orderNote: "🚛Hàng order không hoàn huỷ với bất kỳ lý do gì.",
@@ -54,11 +59,12 @@ Có 1 màu duy nhất`;
 
 // ==================== STATE ====================
 const state = {
-  gasUrl: "",
   settings: cloneObj(DEFAULT_SETTINGS),
-  posts: [], // Includes active & soft-deleted items (deletedAt > 0) for reliable 2-way sync
+  pendingLogo: null, // null = chưa đổi; "" = khôi phục mặc định; "data:image/..." = logo mới chờ lưu
+  posts: [], // Gồm cả bài xóa mềm (deletedAt > 0) để đồng bộ xóa chuẩn xác
   editingId: null,
-  syncPhase: "idle", // idle | initial_pull | ready
+  uploadLocked: true, // Khóa đồng bộ chiều lên cho tới khi tải chiều xuống xong
+  syncPhase: "pull_only", // pull_only | two_way
   isSyncing: false,
   syncTimer: null,
   retryTimer: null,
@@ -71,15 +77,6 @@ const $ = (id) => document.getElementById(id);
 
 function cloneObj(obj) {
   return JSON.parse(JSON.stringify(obj));
-}
-
-function hashString(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(36);
 }
 
 function generateId() {
@@ -122,11 +119,114 @@ function setAiFeedback(message, type = "info") {
   box.textContent = message;
 }
 
-// ==================== CORE TEXT & RULE UTILITIES ====================
+// ==================== THEME (LIGHT / DARK MODE) ====================
+
+function applyTheme(theme) {
+  const mode = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", mode);
+  const iconMoon = $("iconMoon");
+  const iconSun = $("iconSun");
+  if (iconMoon && iconSun) {
+    iconMoon.classList.toggle("hidden", mode === "dark");
+    iconSun.classList.toggle("hidden", mode === "light");
+  }
+  try {
+    localStorage.setItem(STORAGE_KEYS.THEME, mode);
+  } catch (_) {}
+}
+
+function initTheme() {
+  const saved = localStorage.getItem(STORAGE_KEYS.THEME);
+  applyTheme(saved === "dark" ? "dark" : "light");
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute("data-theme");
+  applyTheme(current === "dark" ? "light" : "dark");
+}
+
+// ==================== BRANDING (TITLE & LOGO) ====================
+
+function applyBranding() {
+  const title = (state.settings.appTitle || DEFAULT_SETTINGS.appTitle).trim();
+  const logoSrc = state.settings.appLogo || DEFAULT_LOGO_SRC;
+
+  const titleEl = $("brandTitleText");
+  if (titleEl) titleEl.textContent = title;
+  document.title = title;
+
+  const logoImg = $("brandLogoImg");
+  if (logoImg) {
+    logoImg.src = logoSrc;
+    logoImg.onerror = () => {
+      if (logoImg.src !== DEFAULT_LOGO_SRC) logoImg.src = DEFAULT_LOGO_SRC;
+    };
+  }
+
+  const favicon = $("faviconLink");
+  if (favicon) favicon.href = logoSrc;
+}
 
 /**
- * Loại bỏ dấu tiếng Việt, chuyển thường, giữ chữ và số để tạo #tênsảnphẩm
+ * Nén ảnh logo người dùng tải lên về kích thước gọn (< 32KB base64)
+ * để lưu vừa trong 1 ô Google Sheet (giới hạn 50.000 ký tự/ô)
  */
+function compressLogoFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Không đọc được file ảnh."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("File tải lên không phải ảnh hợp lệ."));
+      img.onload = () => {
+        const maxSide = 180;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxSide || h > maxSide) {
+          if (w >= h) {
+            h = Math.round((h * maxSide) / w);
+            w = maxSide;
+          } else {
+            w = Math.round((w * maxSide) / h);
+            h = maxSide;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        // Ưu tiên WebP (giữ nền trong suốt & dung lượng siêu nhỏ), fallback PNG/JPEG
+        let dataUrl = canvas.toDataURL("image/webp", 0.85);
+        if (!dataUrl.startsWith("data:image/webp") || dataUrl.length > 36000) {
+          const pngUrl = canvas.toDataURL("image/png");
+          if (pngUrl.length <= 36000) {
+            dataUrl = pngUrl;
+          } else {
+            dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+          }
+        }
+
+        if (dataUrl.length > 42000) {
+          // Thu nhỏ thêm nếu ảnh quá nhiều chi tiết
+          canvas.width = Math.round(w * 0.72);
+          canvas.height = Math.round(h * 0.72);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+        }
+
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// ==================== CORE TEXT & RULE UTILITIES ====================
+
 function slugifyVietnamese(text) {
   if (!text) return "";
   return String(text)
@@ -138,9 +238,6 @@ function slugifyVietnamese(text) {
     .replace(/[^a-z0-9]/g, "");
 }
 
-/**
- * Quy ước chuyển mã số sản phẩm sang chữ (0:k, 1:m, 2:h, 3:ba, 4:bo, 5:n, 6:s, 7:by, 8:t, 9:c)
- */
 function convertProductCode(code, codeMap = state.settings.codeMap) {
   const raw = String(code || "").trim();
   if (!raw) return "";
@@ -156,9 +253,6 @@ function convertProductCode(code, codeMap = state.settings.codeMap) {
   return result;
 }
 
-/**
- * Chuyển chữ sang In Đậm Unicode (Mathematical Sans-Serif Bold) giữ chuẩn dấu tiếng Việt
- */
 function toUnicodeBold(text) {
   if (!text) return "";
   const nfd = String(text).normalize("NFD");
@@ -172,16 +266,12 @@ function toUnicodeBold(text) {
     } else if (code >= 48 && code <= 57) {
       out += String.fromCodePoint(0x1d7ec + (code - 48));
     } else {
-      // Giữ nguyên Đ/đ và các dấu thanh kết hợp (\u0300-\u0323...) để hiển thị đẹp trên Facebook/Zalo
       out += ch;
     }
   }
   return out;
 }
 
-/**
- * Chuẩn hóa ngày dd/mm và tự suy luận năm hợp lý (VD: đang cuối tháng 12, chốt 1/1 -> năm sau)
- */
 function normalizeClosingDate(dayNum, monthNum, explicitYear) {
   const d = parseInt(dayNum, 10);
   const m = parseInt(monthNum, 10);
@@ -205,17 +295,22 @@ function normalizeClosingDate(dayNum, monthNum, explicitYear) {
   return { closeDate: `${dd}/${mm}`, closeYear: String(year) };
 }
 
-/**
- * Chuẩn hóa chuỗi ngày do người dùng gõ tay (VD: 1/1 -> 01/01)
- */
 function formatCloseDateDisplay(rawDate) {
   const m = String(rawDate || "").trim().match(/^(\d{1,2})\s*[\/\-\.]\s*(\d{1,2})$/);
   if (!m) return String(rawDate || "").trim();
   return `${String(parseInt(m[1], 10)).padStart(2, "0")}/${String(parseInt(m[2], 10)).padStart(2, "0")}`;
 }
 
+function normalizeSizeKey(rawKey) {
+  const k = String(rawKey || "").toUpperCase();
+  if (k === "XXXXL") return "4XL";
+  if (k === "XXXL") return "3XL";
+  if (k === "XXL") return "2XL";
+  return k;
+}
+
 /**
- * Bóc tách thông tin tự động từ nội dung gốc bằng Regex
+ * Bóc tách thông tin tự động từ nội dung gốc bằng Regex (hỗ trợ đầy đủ S -> 4XL)
  */
 function parseRawInputRegex(rawText) {
   const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
@@ -229,20 +324,19 @@ function parseRawInputRegex(rawText) {
     closeYear: "",
     rawDescription: "",
     salesCopy: "",
-    sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", other: "" },
+    sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", "4XL": "", other: "" },
     colorText: ""
   };
 
   if (!lines.length) return extracted;
 
-  // 1. Tên sản phẩm & mã số sản phẩm (ưu tiên dòng đầu tiên có dạng "Tên SP – 81325")
+  // 1. Tên sản phẩm & mã số sản phẩm
   const firstLine = lines[0];
   const nameCodeMatch = firstLine.match(/^(.+?)\s*[-–—|]\s*#?(\d{2,})\s*$/);
   if (nameCodeMatch) {
     extracted.productName = nameCodeMatch[1].replace(/^[^\p{L}\p{N}]+/u, "").trim();
     extracted.productCode = nameCodeMatch[2].trim();
   } else {
-    // Tìm dòng khác có mã số ở cuối
     let foundCodeLine = false;
     for (const line of lines.slice(0, 3)) {
       const m = line.match(/^(.+?)\s*[-–—]\s*#?(\d{3,})\s*$/);
@@ -258,7 +352,7 @@ function parseRawInputRegex(rawText) {
     }
   }
 
-  // 2. Ngày chốt hàng (VD: "Chốt hàng: trước 24h ngày 1/1")
+  // 2. Ngày chốt hàng
   const dateMatch = text.match(/chốt\s*(?:hàng|order|đơn)?[^\n]*?(?:ngày\s*)?(\d{1,2})\s*[\/\-\.]\s*(\d{1,2})(?:\s*[\/\-\.]\s*(\d{2,4}))?/i);
   if (dateMatch) {
     const norm = normalizeClosingDate(dateMatch[1], dateMatch[2], dateMatch[3]);
@@ -266,21 +360,17 @@ function parseRawInputRegex(rawText) {
     extracted.closeYear = norm.closeYear;
   }
 
-  // 3. Giá sản phẩm (lấy từ #, ưu tiên dòng chứa CHỈ / GIÁ)
+  // 3. Giá sản phẩm (lấy từ #)
   const priceLine = lines.find((l) => /chỉ|giá/i.test(l) && /#/.test(l)) || lines.find((l) => /#\d/.test(l));
   if (priceLine) {
     const pm = priceLine.match(/(#[^\s,;|]+)/);
-    if (pm) {
-      extracted.price = pm[1].trim();
-    }
+    if (pm) extracted.price = pm[1].trim();
   } else {
     const fallbackPrice = text.match(/chỉ\s*[:\-]?\s*([^\s\n]+(?:\s*\/\s*[^\s\n]+)?)/i);
-    if (fallbackPrice) {
-      extracted.price = fallbackPrice[1].trim();
-    }
+    if (fallbackPrice) extracted.price = fallbackPrice[1].trim();
   }
 
-  // 4. Nội dung bài bán hàng (trong dấu ngoặc kép "..." hoặc “...”)
+  // 4. Nội dung bài bán hàng (trong dấu ngoặc kép)
   const quoteMatch = text.match(/["“]([\s\S]*?)["”]/);
   if (quoteMatch) {
     const rawDesc = quoteMatch[1]
@@ -292,28 +382,25 @@ function parseRawInputRegex(rawText) {
     extracted.salesCopy = rawDesc.replace(/\n+/g, ", ");
   }
 
-  // 5. Bảng Size: dạng (S: 40-47.5kg) (M: 47.5-55kg) ...
-  const parenSizeRegex = /\(\s*(3XL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^)]+)\)/gi;
+  // 5. Bảng Size: dạng (S: 40-47.5kg) ... (4XL: 75-85kg)
+  const parenSizeRegex = /\(\s*(4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^)]+)\)/gi;
   let sm;
   while ((sm = parenSizeRegex.exec(text)) !== null) {
-    let key = sm[1].toUpperCase();
-    if (key === "XXL") key = "2XL";
+    const key = normalizeSizeKey(sm[1]);
     if (Object.prototype.hasOwnProperty.call(extracted.sizes, key)) {
       extracted.sizes[key] = sm[2].trim();
     }
   }
 
-  // Bổ sung dạng từng dòng "-Sz S: 40-47.5kg" nếu chưa có
-  const lineSizeRegex = /(?:^|\n)\s*[-•*]?\s*(?:sz|size)?\s*(3XL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^\n(]+)/gi;
+  // Bổ sung dạng từng dòng "-Sz 4XL: 75-85kg"
+  const lineSizeRegex = /(?:^|\n)\s*[-•*]?\s*(?:sz|size)?\s*(4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^\n(]+)/gi;
   while ((sm = lineSizeRegex.exec(text)) !== null) {
-    let key = sm[1].toUpperCase();
-    if (key === "XXL") key = "2XL";
+    const key = normalizeSizeKey(sm[1]);
     if (Object.prototype.hasOwnProperty.call(extracted.sizes, key) && !extracted.sizes[key]) {
       extracted.sizes[key] = sm[2].trim();
     }
   }
 
-  // Kiểm tra Freesize nếu không có size S-3XL
   const freeMatch = text.match(/free\s*size[^\n]*/i);
   if (freeMatch) {
     extracted.sizes.other = freeMatch[0].trim();
@@ -336,7 +423,7 @@ function parseRawInputRegex(rawText) {
         extracted.colorText = `Có ${count} màu sắc như ảnh`;
       }
     } else {
-      const genericColor = text.match(/(?:^|\n)\s*🌈?\s*(có\s+nhiều\s+màu[^\n]*|màu\s*(?:sắc)?\s*[:\-]\s*[^\n]+)/i);
+      const genericColor = text.match(/(?:^|\n)\s*🌈?\s*(có\s+nhiều\s+màu[^\n]*|có\s+1\s+set[^\n]*|màu\s*(?:sắc)?\s*[:\-]\s*[^\n]+)/i);
       if (genericColor) {
         extracted.colorText = genericColor[1].trim();
       }
@@ -368,6 +455,7 @@ function readFormData() {
       XL: $("sizeXL").value.trim(),
       "2XL": $("size2XL").value.trim(),
       "3XL": $("size3XL").value.trim(),
+      "4XL": $("size4XL").value.trim(),
       other: $("sizeOther").value.trim()
     },
     colorText: $("colorText").value.trim().replace(/^🌈\s*/, ""),
@@ -398,6 +486,7 @@ function writeFormData(data) {
   $("sizeXL").value = sz.XL || "";
   $("size2XL").value = sz["2XL"] || "";
   $("size3XL").value = sz["3XL"] || "";
+  $("size4XL").value = sz["4XL"] || "";
   $("sizeOther").value = sz.other || "";
 
   $("colorText").value = (data.colorText || "").replace(/^🌈\s*/, "");
@@ -416,12 +505,10 @@ function writeFormData(data) {
 }
 
 function computeHashtags(formData, settings = state.settings) {
-  // 1. #tênsảnphẩm
   let hName = formData.customHashName
     ? formData.customHashName.replace(/^#/, "")
     : slugifyVietnamese(formData.productName);
 
-  // 2. #ddmmyyyy
   let hDate = formData.customHashDate
     ? formData.customHashDate.replace(/^#/, "")
     : "";
@@ -435,7 +522,6 @@ function computeHashtags(formData, settings = state.settings) {
     }
   }
 
-  // 3. #mãsảnphẩm
   let hCode = formData.customHashCode
     ? formData.customHashCode.replace(/^#/, "")
     : convertProductCode(formData.productCode, settings.codeMap);
@@ -447,32 +533,21 @@ function computeHashtags(formData, settings = state.settings) {
   };
 }
 
-/**
- * Tạo chuỗi bài đăng hoàn thiện khớp đúng biểu mẫu người dùng
- */
 function buildFinalPost(formData, settings = state.settings) {
   const lines = [];
 
-  // Dòng 1: Tên sản phẩm in hoa (và in đậm Unicode nếu bật nút gạt)
   const upperTitle = (formData.productName || "TÊN SẢN PHẨM").toUpperCase();
   lines.push(formData.unicodeBold ? toUnicodeBold(upperTitle) : upperTitle);
-
-  // Dòng 2: Giá
   lines.push(`💰Chỉ: ${formData.price || "..."}`);
-
-  // Dòng 3: Cước ship
   lines.push(formData.overrideShipping || settings.shippingText);
-
-  // Dòng trống ngăn cách đoạn mô tả
   lines.push("");
 
-  // Nội dung bán hàng
   if (formData.salesCopy) {
     lines.push(formData.salesCopy);
   }
 
-  // Bảng Size (chỉ hiển thị các size có giá trị)
-  const sizeKeys = ["S", "M", "L", "XL", "2XL", "3XL"];
+  // Bảng Size từ S -> 4XL: size nào có dữ liệu thì hiển thị, trống tự ẩn
+  const sizeKeys = ["S", "M", "L", "XL", "2XL", "3XL", "4XL"];
   for (const key of sizeKeys) {
     const val = formData.sizes && formData.sizes[key];
     if (val) {
@@ -483,30 +558,23 @@ function buildFinalPost(formData, settings = state.settings) {
     lines.push(`-${formData.sizes.other}`);
   }
 
-  // Màu sắc
   if (formData.colorText) {
     const cleanedColor = formData.colorText.replace(/^🌈\s*/, "");
     lines.push(`🌈${cleanedColor}`);
   }
 
-  // Lưu ý cố định
   if (settings.colorNote) lines.push(settings.colorNote);
   if (settings.orderNote) lines.push(settings.orderNote);
-
-  // Dòng trống trước phần chốt order & liên hệ
   lines.push("");
 
-  // Chốt order & hàng về & liên hệ
   lines.push(`⏰ Chốt order đến hết ngày ${formData.closeDate || "..."}`);
   lines.push(formData.overrideDelivery || settings.deliveryText);
   lines.push(formData.overrideContact || settings.contactText);
 
-  // Dòng ngăn cách
   if (settings.dividerText) {
     lines.push(settings.dividerText);
   }
 
-  // 3 Hashtag
   const tags = computeHashtags(formData, settings);
   if (tags.name) lines.push(tags.name);
   if (tags.date) lines.push(tags.date);
@@ -517,8 +585,6 @@ function buildFinalPost(formData, settings = state.settings) {
 
 function renderPreview() {
   const formData = readFormData();
-
-  // Cập nhật huy hiệu mã chữ bên cạnh ô Mã số SP
   const converted = convertProductCode(formData.productCode);
   $("codeLetterPreview").textContent = converted ? `#${converted}` : "#---";
 
@@ -548,41 +614,33 @@ function loadDraftLocal() {
   }
 }
 
-// ==================== AI ACTIONS (VIA GOOGLE APPS SCRIPT) ====================
+// ==================== CLOUDFLARE PROXY -> GAS CALLER ====================
 
-async function callGasEndpoint(payload) {
-  const url = state.gasUrl.trim();
-  if (!url) {
-    throw new Error("Chưa cấu hình URL Google Apps Script. Vào tab Cài đặt để dán link Web App.");
-  }
-
-  const response = await fetch(url, {
+async function callBackendApi(payload) {
+  const response = await fetch(API_ENDPOINT, {
     method: "POST",
     headers: {
-      "Content-Type": "text/plain;charset=utf-8"
+      "Content-Type": "application/json;charset=utf-8"
     },
-    body: JSON.stringify(payload),
-    redirect: "follow"
+    body: JSON.stringify(payload)
   });
-
-  if (!response.ok) {
-    throw new Error(`Lỗi máy chủ HTTP ${response.status}`);
-  }
 
   const text = await response.text();
   let json;
   try {
     json = JSON.parse(text);
   } catch (_) {
-    throw new Error("Google Apps Script không trả về JSON hợp lệ. Kiểm tra lại quyền triển khai (Anyone / Bất kỳ ai).");
+    throw new Error(`Máy chủ không trả về JSON hợp lệ (HTTP ${response.status}). Kiểm tra lại cấu hình GAS_SCRIPT_URL trên Cloudflare.`);
   }
 
-  if (json.ok === false) {
-    throw new Error(json.error || "Máy chủ báo lỗi không xác định.");
+  if (!response.ok || json.ok === false) {
+    throw new Error(json.error || `Lỗi máy chủ HTTP ${response.status}`);
   }
 
   return json;
 }
+
+// ==================== AI ACTIONS ====================
 
 function applyParsedToForm(parsed, rawText) {
   const current = readFormData();
@@ -602,6 +660,7 @@ function applyParsedToForm(parsed, rawText) {
       XL: (parsed.sizes && parsed.sizes.XL) || "",
       "2XL": (parsed.sizes && parsed.sizes["2XL"]) || "",
       "3XL": (parsed.sizes && parsed.sizes["3XL"]) || "",
+      "4XL": (parsed.sizes && parsed.sizes["4XL"]) || "",
       other: (parsed.sizes && parsed.sizes.other) || ""
     },
     colorText: parsed.colorText || current.colorText
@@ -631,22 +690,15 @@ async function handleAiAnalyze() {
     return;
   }
 
-  // Bước 1: Bóc tách tức thì bằng Regex để điền các trường chuẩn xác
   const regexParsed = parseRawInputRegex(rawText);
   applyParsedToForm(regexParsed, rawText);
 
-  if (!state.gasUrl) {
-    setAiFeedback("Đã bóc tách bằng quy tắc. Để AI viết lại bài, hãy dán URL Google Apps Script trong tab Cài đặt.", "error");
-    showToast("Chưa kết nối Google Apps Script cho AI.", "warning");
-    return;
-  }
-
   const style = $("aiStyleSelect").value;
   setAiLoading(true, "AI đang phân tích & viết lại...");
-  setAiFeedback("Đang gửi nội dung tới Gemini AI qua Google Apps Script...", "info");
+  setAiFeedback("Đang gửi nội dung tới Gemini AI...", "info");
 
   try {
-    const res = await callGasEndpoint({
+    const res = await callBackendApi({
       action: "ai_parse",
       rawText,
       regexDraft: regexParsed,
@@ -654,7 +706,6 @@ async function handleAiAnalyze() {
     });
 
     const aiData = res.data || {};
-    // Kết hợp thông minh: ưu tiên dữ liệu chắc chắn của Regex, AI bổ sung phần thiếu & viết lại salesCopy
     const combined = {
       productName: regexParsed.productName || aiData.productName || "",
       productCode: regexParsed.productCode || aiData.productCode || "",
@@ -669,12 +720,12 @@ async function handleAiAnalyze() {
         XL: regexParsed.sizes.XL || (aiData.sizes && aiData.sizes.XL) || "",
         "2XL": regexParsed.sizes["2XL"] || (aiData.sizes && aiData.sizes["2XL"]) || "",
         "3XL": regexParsed.sizes["3XL"] || (aiData.sizes && aiData.sizes["3XL"]) || "",
+        "4XL": regexParsed.sizes["4XL"] || (aiData.sizes && aiData.sizes["4XL"]) || "",
         other: regexParsed.sizes.other || (aiData.sizes && aiData.sizes.other) || ""
       },
       colorText: regexParsed.colorText || aiData.colorText || ""
     };
 
-    // Nếu AI tìm được ngày chốt khi Regex không thấy
     if (!combined.closeDate && aiData.closeDate) {
       const dm = String(aiData.closeDate).match(/(\d{1,2})\s*[\/\-\.]\s*(\d{1,2})(?:\s*[\/\-\.]\s*(\d{2,4}))?/);
       if (dm) {
@@ -704,16 +755,11 @@ async function handleAiRewriteOnly() {
     return;
   }
 
-  if (!state.gasUrl) {
-    showToast("Hãy cấu hình URL Google Apps Script trong Cài đặt để dùng AI.", "warning");
-    return;
-  }
-
   const style = $("aiStyleSelect").value;
   setAiLoading(true, "Đang viết lại...");
 
   try {
-    const res = await callGasEndpoint({
+    const res = await callBackendApi({
       action: "ai_rewrite",
       productName: formData.productName,
       description: sourceDesc,
@@ -753,7 +799,6 @@ async function handleCopyPost() {
     await navigator.clipboard.writeText(text);
     onCopySuccess();
   } catch (_) {
-    // Fallback cho trình duyệt chặn clipboard API
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.style.position = "fixed";
@@ -819,8 +864,8 @@ function handleSaveHistory() {
   persistPostsLocal();
   renderHistory();
 
-  // Đẩy đồng bộ sớm nếu đã sẵn sàng đồng bộ 2 chiều
-  if (state.syncPhase === "ready") {
+  // Chỉ đẩy lên máy chủ khi đã mở khóa đồng bộ hai chiều
+  if (!state.uploadLocked && state.syncPhase === "two_way") {
     runTwoWaySync(false);
   }
 }
@@ -836,7 +881,7 @@ function handleNewPost() {
     closeDate: "",
     closeYear: String(new Date().getFullYear()),
     salesCopy: "",
-    sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", other: "" },
+    sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", "4XL": "", other: "" },
     colorText: "",
     unicodeBold: !!state.settings.unicodeBoldDefault,
     overrideShipping: "",
@@ -895,7 +940,6 @@ function renderHistory() {
     return hay.includes(q);
   });
 
-  // Thống kê nhanh
   const todayStr = new Date().toLocaleDateString("vi-VN");
   const todayCount = activePosts.filter((p) => new Date(p.createdAt || p.updatedAt).toLocaleDateString("vi-VN") === todayStr).length;
   $("historyStats").innerHTML = `
@@ -985,7 +1029,6 @@ function handleHistoryAction(e) {
     if (!confirm(`Xóa bài "${(item.data && item.data.productName) || "này"}" khỏi lịch sử?`)) {
       return;
     }
-    // Xóa mềm (tombstone) để đồng bộ xóa sang các thiết bị khác
     item.deletedAt = Date.now();
     item.updatedAt = Date.now();
     if (state.editingId === item.id) {
@@ -995,7 +1038,7 @@ function handleHistoryAction(e) {
     persistPostsLocal();
     renderHistory();
     showToast("Đã xóa bài viết khỏi lịch sử.");
-    if (state.syncPhase === "ready") {
+    if (!state.uploadLocked && state.syncPhase === "two_way") {
       runTwoWaySync(false);
     }
   }
@@ -1004,7 +1047,13 @@ function handleHistoryAction(e) {
 // ==================== SETTINGS UI ====================
 
 function renderSettingsForm() {
-  $("settingGasUrl").value = state.gasUrl || "";
+  $("cfgAppTitle").value = state.settings.appTitle || DEFAULT_SETTINGS.appTitle;
+
+  const previewLogo = state.pendingLogo !== null
+    ? (state.pendingLogo || DEFAULT_LOGO_SRC)
+    : (state.settings.appLogo || DEFAULT_LOGO_SRC);
+  $("settingsLogoPreview").src = previewLogo;
+
   $("cfgShipping").value = state.settings.shippingText || "";
   $("cfgColorNote").value = state.settings.colorNote || "";
   $("cfgOrderNote").value = state.settings.orderNote || "";
@@ -1024,6 +1073,39 @@ function renderSettingsForm() {
     `
     )
     .join("");
+
+  updateSyncDetailUI();
+}
+
+function updateSyncDetailUI() {
+  const detail = $("syncModeDetail");
+  if (!detail) return;
+  if (state.uploadLocked || state.syncPhase !== "two_way") {
+    detail.textContent = "Đang khóa đẩy lên • Chỉ tải từ máy chủ xuống";
+  } else {
+    detail.textContent = "Đang mở đồng bộ hai chiều (10 giây/lần)";
+  }
+}
+
+async function handleLogoFileChange(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    const compressedDataUrl = await compressLogoFile(file);
+    state.pendingLogo = compressedDataUrl;
+    $("settingsLogoPreview").src = compressedDataUrl;
+    showToast("Đã chọn logo mới! Nhấn \"Lưu cấu hình & Đồng bộ\" để áp dụng.", "info");
+  } catch (err) {
+    showToast("Không thể xử lý ảnh logo: " + err.message, "error");
+  } finally {
+    e.target.value = "";
+  }
+}
+
+function handleResetLogo() {
+  state.pendingLogo = "";
+  $("settingsLogoPreview").src = DEFAULT_LOGO_SRC;
+  showToast("Đã chọn lại logo mặc định. Nhấn \"Lưu cấu hình & Đồng bộ\" để lưu.");
 }
 
 function handleSaveSettings() {
@@ -1032,8 +1114,12 @@ function handleSaveSettings() {
     newCodeMap[inp.dataset.digit] = inp.value.trim().toLowerCase();
   });
 
+  const nextLogo = state.pendingLogo !== null ? state.pendingLogo : state.settings.appLogo;
+
   state.settings = {
     ...state.settings,
+    appTitle: $("cfgAppTitle").value.trim() || DEFAULT_SETTINGS.appTitle,
+    appLogo: nextLogo || "",
     shippingText: $("cfgShipping").value.trim(),
     colorNote: $("cfgColorNote").value.trim(),
     orderNote: $("cfgOrderNote").value.trim(),
@@ -1043,78 +1129,59 @@ function handleSaveSettings() {
     codeMap: newCodeMap,
     updatedAt: Date.now()
   };
+  state.pendingLogo = null;
 
   persistSettingsLocal();
+  applyBranding();
   renderPreview();
-  showToast("Đã lưu cấu hình biểu mẫu mặc định!", "success");
+  showToast("Đã lưu cấu hình & đang đồng bộ lên máy chủ!", "success");
 
-  if (state.syncPhase === "ready") {
+  if (!state.uploadLocked && state.syncPhase === "two_way") {
     runTwoWaySync(false);
   }
 }
 
 function handleResetSettings() {
-  if (!confirm("Khôi phục toàn bộ cấu hình biểu mẫu và quy ước mã số về mặc định ban đầu?")) return;
+  if (!confirm("Khôi phục toàn bộ cấu hình biểu mẫu, tiêu đề, logo và quy ước mã số về mặc định ban đầu?")) return;
+  state.pendingLogo = null;
   state.settings = {
     ...cloneObj(DEFAULT_SETTINGS),
     updatedAt: Date.now()
   };
   persistSettingsLocal();
+  applyBranding();
   renderSettingsForm();
   renderPreview();
   showToast("Đã khôi phục cấu hình mặc định.");
-  if (state.syncPhase === "ready") {
+  if (!state.uploadLocked && state.syncPhase === "two_way") {
     runTwoWaySync(false);
   }
 }
 
-async function handleTestAndConnect() {
-  const url = $("settingGasUrl").value.trim();
+async function handleTestAndPull() {
   const infoBox = $("connectionInfo");
-
-  if (!url) {
-    state.gasUrl = "";
-    localStorage.removeItem(STORAGE_KEYS.GAS_URL);
-    stopSyncTimers();
-    state.syncPhase = "idle";
-    updateSyncBadge("idle", "Chưa kết nối");
-    infoBox.className = "connection-info err";
-    infoBox.textContent = "Đã ngắt kết nối Google Apps Script.";
-    return;
-  }
-
   infoBox.className = "connection-info ok";
-  infoBox.textContent = "Đang kiểm tra kết nối tới Google Apps Script...";
-
-  const prevUrl = state.gasUrl;
-  state.gasUrl = url;
+  infoBox.textContent = "Đang kiểm tra kết nối Cloudflare → Google Apps Script...";
 
   try {
-    const ping = await callGasEndpoint({ action: "ping" });
-    localStorage.setItem(STORAGE_KEYS.GAS_URL, url);
-
+    const ping = await callBackendApi({ action: "ping" });
     const aiStatus = ping.hasGeminiKey
       ? "Đã cấu hình GEMINI_API_KEY (sẵn sàng dùng AI)"
-      : "CHƯA có GEMINI_API_KEY trong Script Properties (cần thêm để dùng AI)";
+      : "CHƯA có GEMINI_API_KEY trong Script Properties";
 
     infoBox.className = "connection-info ok";
     infoBox.innerHTML = `
       <strong>Kết nối thành công!</strong><br/>
       • Bảng tính: <strong>${escapeHtml(ping.sheetName || "Google Sheet")}</strong><br/>
       • Trạng thái AI: ${escapeHtml(aiStatus)}<br/>
-      • Đang tiến hành tải dữ liệu từ máy chủ xuống trước, sau đó tự động bật đồng bộ 2 chiều 10 giây/lần.
+      • Đang tải dữ liệu từ máy chủ xuống (khóa đẩy lên), xong sẽ tự mở đồng bộ hai chiều 10 giây/lần.
     `;
 
-    // Nếu đổi URL mới hoặc chưa khởi tạo -> luôn kéo từ server xuống trước!
-    if (prevUrl !== url) {
-      localStorage.removeItem(getInitKey(url));
-    }
-    startSyncLifecycle(true);
+    await performPullDownThenUnlock(true);
   } catch (err) {
-    state.gasUrl = prevUrl;
     infoBox.className = "connection-info err";
-    infoBox.textContent = "Kết nối thất bại: " + err.message;
-    showToast("Không thể kết nối Google Apps Script.", "error");
+    infoBox.textContent = "Kiểm tra kết nối thất bại: " + err.message;
+    showToast("Lỗi kết nối máy chủ: " + err.message, "error");
   }
 }
 
@@ -1133,9 +1200,6 @@ function persistSettingsLocal() {
 }
 
 function loadLocalData() {
-  const savedUrl = localStorage.getItem(STORAGE_KEYS.GAS_URL);
-  state.gasUrl = (savedUrl || DEFAULT_GAS_URL || "").trim();
-
   try {
     const rawSettings = localStorage.getItem(STORAGE_KEYS.SETTINGS);
     if (rawSettings) {
@@ -1157,11 +1221,7 @@ function loadLocalData() {
   } catch (_) {}
 }
 
-// ==================== TWO-WAY CLOUD SYNC ENGINE ====================
-
-function getInitKey(url) {
-  return STORAGE_KEYS.INIT_PREFIX + hashString(url || "");
-}
+// ==================== STRICT TWO-WAY CLOUD SYNC ENGINE ====================
 
 function updateSyncBadge(status, text) {
   const pill = $("syncStatusPill");
@@ -1169,6 +1229,7 @@ function updateSyncBadge(status, text) {
   if (!pill || !label) return;
   pill.className = "sync-pill status-" + status;
   label.textContent = text;
+  updateSyncDetailUI();
 }
 
 function stopSyncTimers() {
@@ -1182,9 +1243,6 @@ function stopSyncTimers() {
   }
 }
 
-/**
- * Hợp nhất danh sách bài viết theo Last-Write-Wins (so sánh updatedAt)
- */
 function mergePostsLists(localList, remoteList, preferRemoteOnTie = true) {
   const map = new Map();
   for (const item of localList || []) {
@@ -1206,14 +1264,9 @@ function mergePostsLists(localList, remoteList, preferRemoteOnTie = true) {
   return Array.from(map.values());
 }
 
-/**
- * Áp dụng dữ liệu trả về từ máy chủ
- */
 function applyServerSnapshot(res, isInitialPull = false) {
   if (Array.isArray(res.posts)) {
-    state.posts = isInitialPull
-      ? mergePostsLists(state.posts, res.posts, true)
-      : mergePostsLists(state.posts, res.posts, true);
+    state.posts = mergePostsLists(state.posts, res.posts, true);
     persistPostsLocal();
     renderHistory();
   }
@@ -1228,6 +1281,7 @@ function applyServerSnapshot(res, isInitialPull = false) {
         codeMap: { ...DEFAULT_CODE_MAP, ...(res.settings.codeMap || {}) }
       };
       persistSettingsLocal();
+      applyBranding();
       renderSettingsForm();
       renderPreview();
     }
@@ -1235,30 +1289,38 @@ function applyServerSnapshot(res, isInitialPull = false) {
 }
 
 /**
- * Bước 1 (Bắt buộc cho thiết bị mới): Đồng bộ từ máy chủ xuống trước
+ * GIAI ĐOẠN 1 (Thiết bị mới hoặc Tải lại từ máy chủ):
+ * - KHÓA ĐỒNG BỘ CHIỀU LÊN (uploadLocked = true)
+ * - CHỈ MỞ ĐỒNG BỘ CHIỀU XUỐNG (action: "pull")
+ * - Sau khi tải xong mới mở khóa đồng bộ hai chiều 10 giây/lần!
  */
-async function performInitialPull(force = false) {
-  if (!state.gasUrl || state.isSyncing) return;
+async function performPullDownThenUnlock(replaceLocal = false) {
+  if (state.isSyncing) return;
+  stopSyncTimers();
+
+  // Khóa tuyệt đối chiều đẩy lên
+  state.uploadLocked = true;
+  state.syncPhase = "pull_only";
   state.isSyncing = true;
-  state.syncPhase = "initial_pull";
+
   $("btnManualSync").classList.add("spinning");
-  updateSyncBadge("syncing", "Đang tải từ máy chủ...");
+  updateSyncBadge("syncing", "Đang tải về...");
 
   try {
-    const res = await callGasEndpoint({ action: "pull" });
+    const res = await callBackendApi({ action: "pull" });
 
-    // Với thiết bị mới (hoặc force pull): dữ liệu máy chủ là nguồn chuẩn ban đầu
-    if (force && Array.isArray(res.posts)) {
+    if (replaceLocal && Array.isArray(res.posts)) {
       state.posts = res.posts;
       persistPostsLocal();
       renderHistory();
-      if (res.settings && Object.keys(res.settings).length > 0) {
+      if (res.settings && typeof res.settings === "object" && Object.keys(res.settings).length > 0) {
         state.settings = {
           ...cloneObj(DEFAULT_SETTINGS),
           ...res.settings,
           codeMap: { ...DEFAULT_CODE_MAP, ...(res.settings.codeMap || {}) }
         };
         persistSettingsLocal();
+        applyBranding();
         renderSettingsForm();
         renderPreview();
       }
@@ -1266,18 +1328,23 @@ async function performInitialPull(force = false) {
       applyServerSnapshot(res, true);
     }
 
-    localStorage.setItem(getInitKey(state.gasUrl), String(Date.now()));
-    state.syncPhase = "ready";
+    // Đánh dấu thiết bị đã tải chiều xuống thành công -> MỞ KHÓA ĐỒNG BỘ HAI CHIỀU
+    localStorage.setItem(STORAGE_KEYS.INIT_PULLED, String(Date.now()));
+    state.uploadLocked = false;
+    state.syncPhase = "two_way";
     state.lastSyncAt = new Date();
+
     const hhmmss = state.lastSyncAt.toLocaleTimeString("vi-VN", { hour12: false });
     updateSyncBadge("synced", `Đã đồng bộ • ${hhmmss}`);
 
-    // Chỉ mở vòng lặp đồng bộ hai chiều 10 giây/lần SAU KHI đã tải xong từ máy chủ
+    // Mở chu kỳ đồng bộ 2 chiều liên tục 10 giây/lần
     startTwoWayInterval();
   } catch (err) {
-    updateSyncBadge("error", "Chờ tải máy chủ...");
-    // Tự thử lại sau 5 giây, tuyệt đối không bật đẩy 2 chiều khi chưa tải xong
-    state.retryTimer = setTimeout(() => performInitialPull(force), INITIAL_PULL_RETRY_MS);
+    // Vẫn giữ khóa chiều lên, thử tải lại chiều xuống sau 5 giây
+    state.uploadLocked = true;
+    state.syncPhase = "pull_only";
+    updateSyncBadge("error", "Chờ tải về...");
+    state.retryTimer = setTimeout(() => performPullDownThenUnlock(replaceLocal), INITIAL_PULL_RETRY_MS);
   } finally {
     state.isSyncing = false;
     $("btnManualSync").classList.remove("spinning");
@@ -1285,14 +1352,17 @@ async function performInitialPull(force = false) {
 }
 
 /**
- * Bước 2: Đồng bộ hai chiều liên tục 10 giây/lần
+ * GIAI ĐOẠN 2: Đồng bộ hai chiều liên tục 10 giây/lần
+ * (Bị chặn hoàn toàn nếu uploadLocked === true)
  */
 async function runTwoWaySync(isManual = false) {
-  if (!state.gasUrl || state.isSyncing) return;
-  if (state.syncPhase !== "ready") {
-    return performInitialPull(false);
+  if (state.isSyncing) return;
+
+  // Chốt an toàn: chưa tải chiều xuống xong thì TUYỆT ĐỐI không đẩy lên
+  if (state.uploadLocked || state.syncPhase !== "two_way") {
+    return performPullDownThenUnlock(false);
   }
-  // Tiết kiệm lượt chạy GAS khi tab trình duyệt đang ẩn (trừ khi người dùng bấm thủ công)
+
   if (!isManual && document.hidden) return;
 
   state.isSyncing = true;
@@ -1302,7 +1372,7 @@ async function runTwoWaySync(isManual = false) {
   }
 
   try {
-    const res = await callGasEndpoint({
+    const res = await callBackendApi({
       action: "sync",
       posts: state.posts,
       settings: state.settings
@@ -1329,20 +1399,18 @@ function startTwoWayInterval() {
   }, SYNC_INTERVAL_MS);
 }
 
-function startSyncLifecycle(forceInitialPull = false) {
+function startSyncLifecycle() {
   stopSyncTimers();
-  if (!state.gasUrl) {
-    state.syncPhase = "idle";
-    updateSyncBadge("idle", "Chưa kết nối GAS");
-    return;
-  }
+  const alreadyInitialized = !!localStorage.getItem(STORAGE_KEYS.INIT_PULLED);
 
-  const alreadyInitialized = !!localStorage.getItem(getInitKey(state.gasUrl));
-  if (forceInitialPull || !alreadyInitialized) {
-    // Thiết bị mới: tải từ máy chủ xuống trước, sau đó mới mở đồng bộ 2 chiều
-    performInitialPull(forceInitialPull);
+  if (!alreadyInitialized) {
+    // Thiết bị mới: Khóa đồng bộ chiều lên -> Tải chiều xuống trước -> Mở 2 chiều
+    performPullDownThenUnlock(true);
   } else {
-    state.syncPhase = "ready";
+    // Thiết bị đã khởi tạo trước đó: mở đồng bộ hai chiều ngay
+    state.uploadLocked = false;
+    state.syncPhase = "two_way";
+    updateSyncDetailUI();
     runTwoWaySync(false);
     startTwoWayInterval();
   }
@@ -1386,11 +1454,12 @@ function handleImportJson(e) {
           updatedAt: Date.now()
         };
         persistSettingsLocal();
+        applyBranding();
         renderSettingsForm();
         renderPreview();
       }
       showToast("Đã nhập dữ liệu sao lưu thành công!", "success");
-      if (state.syncPhase === "ready") runTwoWaySync(false);
+      if (!state.uploadLocked && state.syncPhase === "two_way") runTwoWaySync(false);
     } catch (_) {
       showToast("File JSON không hợp lệ.", "error");
     } finally {
@@ -1400,41 +1469,97 @@ function handleImportJson(e) {
   reader.readAsText(file);
 }
 
-// ==================== VIEW NAVIGATION ====================
+// ==================== VIEW NAVIGATION & MOBILE BOTTOM BAR AUTO-HIDE ====================
 
 function switchView(viewName) {
-  document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.view === viewName);
-  });
+  $("navEditor").classList.toggle("active", viewName === "editor");
+  $("navHistory").classList.toggle("active", viewName === "history");
+  $("navSettings").classList.toggle("active", viewName === "settings");
+
   $("viewEditor").classList.toggle("active", viewName === "editor");
   $("viewHistory").classList.toggle("active", viewName === "history");
   $("viewSettings").classList.toggle("active", viewName === "settings");
 
+  // Luôn hiện lại thanh điều hướng dưới khi chuyển tab
+  const bottomNav = $("mainNavTabs");
+  if (bottomNav) bottomNav.classList.remove("nav-hidden");
+
   if (viewName === "history") renderHistory();
-  if (viewName === "settings") renderSettingsForm();
+  if (viewName === "settings") {
+    state.pendingLogo = null;
+    renderSettingsForm();
+  }
+}
+
+/**
+ * Tự động ẩn/hiện thanh 2 tab dưới cùng trên điện thoại khi vuốt:
+ * - Vuốt lên (màn hình chạy xuống / scrollY tăng) -> Ẩn thanh tab
+ * - Vuốt xuống (màn hình chạy lên / scrollY giảm) -> Hiện lại thanh tab
+ */
+function setupMobileScrollNav() {
+  const nav = $("mainNavTabs");
+  if (!nav) return;
+
+  let lastScrollY = window.scrollY || 0;
+  let ticking = false;
+
+  const onScroll = () => {
+    const currentY = Math.max(0, window.scrollY || window.pageYOffset || 0);
+    const delta = currentY - lastScrollY;
+
+    if (window.innerWidth <= 768) {
+      if (currentY <= 36) {
+        nav.classList.remove("nav-hidden");
+      } else if (delta > 6 && currentY > 64) {
+        // Màn hình đang chạy xuống (vuốt lên) -> ẩn
+        nav.classList.add("nav-hidden");
+      } else if (delta < -6) {
+        // Màn hình đang chạy lên (vuốt xuống) -> hiện lại
+        nav.classList.remove("nav-hidden");
+      }
+    } else {
+      nav.classList.remove("nav-hidden");
+    }
+
+    lastScrollY = currentY;
+    ticking = false;
+  };
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (!ticking) {
+        window.requestAnimationFrame(onScroll);
+        ticking = true;
+      }
+    },
+    { passive: true }
+  );
+
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 768) {
+      nav.classList.remove("nav-hidden");
+    }
+  });
 }
 
 // ==================== EVENT BINDINGS & INIT ====================
 
 function bindEvents() {
-  // Navigation
+  // Navigation & Theme
   $("navEditor").addEventListener("click", () => switchView("editor"));
   $("navHistory").addEventListener("click", () => switchView("history"));
   $("navSettings").addEventListener("click", () => switchView("settings"));
+  $("btnThemeToggle").addEventListener("click", toggleTheme);
 
   // Sync manual button
   $("btnManualSync").addEventListener("click", () => {
-    if (!state.gasUrl) {
-      switchView("settings");
-      showToast("Hãy dán URL Google Apps Script trước khi đồng bộ.", "warning");
-      return;
-    }
     runTwoWaySync(true);
   });
 
-  // Sync ngay khi người dùng quay lại tab trình duyệt
+  // Đồng bộ ngay khi mở lại tab
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && state.syncPhase === "ready") {
+    if (!document.hidden && !state.uploadLocked && state.syncPhase === "two_way") {
       runTwoWaySync(false);
     }
   });
@@ -1468,6 +1593,7 @@ function bindEvents() {
     "sizeXL",
     "size2XL",
     "size3XL",
+    "size4XL",
     "sizeOther",
     "colorText",
     "overrideShipping",
@@ -1481,7 +1607,6 @@ function bindEvents() {
     $(id).addEventListener("input", renderPreview);
   });
 
-  // Auto-pad & infer year when user finishes typing closeDate
   $("closeDate").addEventListener("blur", () => {
     const raw = $("closeDate").value.trim();
     const m = raw.match(/^(\d{1,2})\s*[\/\-\.]\s*(\d{1,2})$/);
@@ -1499,7 +1624,6 @@ function bindEvents() {
     renderPreview();
   });
 
-  // Quick color pills
   document.querySelectorAll(".quick-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
       $("colorText").value = pill.dataset.color || "";
@@ -1507,9 +1631,8 @@ function bindEvents() {
     });
   });
 
-  // Clear sizes button
   $("btnClearSizes").addEventListener("click", () => {
-    ["sizeS", "sizeM", "sizeL", "sizeXL", "size2XL", "size3XL", "sizeOther"].forEach((id) => {
+    ["sizeS", "sizeM", "sizeL", "sizeXL", "size2XL", "size3XL", "size4XL", "sizeOther"].forEach((id) => {
       $(id).value = "";
     });
     renderPreview();
@@ -1527,28 +1650,23 @@ function bindEvents() {
   $("historyList").addEventListener("click", handleHistoryAction);
 
   // Settings actions
+  $("inputLogoFile").addEventListener("change", handleLogoFileChange);
+  $("btnResetLogo").addEventListener("click", handleResetLogo);
   $("btnSaveSettings").addEventListener("click", handleSaveSettings);
   $("btnResetSettings").addEventListener("click", handleResetSettings);
-  $("btnTestAndConnect").addEventListener("click", handleTestAndConnect);
-  $("btnForcePull").addEventListener("click", () => {
-    if (!state.gasUrl) {
-      showToast("Chưa có URL Google Apps Script.", "warning");
-      return;
-    }
-    if (confirm("Tải lại toàn bộ bài viết và cài đặt từ Google Sheet về máy này?")) {
-      performInitialPull(true);
-    }
-  });
+  $("btnTestAndPull").addEventListener("click", handleTestAndPull);
   $("btnExportJson").addEventListener("click", handleExportJson);
   $("inputImportJson").addEventListener("change", handleImportJson);
 }
 
 function initApp() {
+  initTheme();
   loadLocalData();
+  applyBranding();
   bindEvents();
+  setupMobileScrollNav();
   renderSettingsForm();
 
-  // Khôi phục bản nháp đang viết dở
   const draft = loadDraftLocal();
   if (draft) {
     writeFormData(draft);
@@ -1559,7 +1677,7 @@ function initApp() {
   }
 
   renderHistory();
-  startSyncLifecycle(false);
+  startSyncLifecycle();
 }
 
 document.addEventListener("DOMContentLoaded", initApp);
