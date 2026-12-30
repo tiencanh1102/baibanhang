@@ -1,10 +1,10 @@
 /* ==========================================================================
-   QUỲNH MÈO STUDIO — FRONTEND V7 (TURBO AI + GOOGLE DOCS + SMART 2-POINT SYNC)
-   - Gọi trực tiếp Google Apps Script (bỏ Cloudflare proxy, loại bỏ lỗi HTTP 524)
-   - Mục "Máy chủ" đặt dưới cùng Cài đặt, nút gạt ẩn/hiện kiểu iOS (mặc định ẩn)
-   - Kết hợp Google Sheet + tự động chèn bài mới lên đầu Google Tài liệu kèm gạch ngang
-   - Tạm dừng đồng bộ khi AI đang chạy; chỉ tự đồng bộ 2 thời điểm: AI xong & Lưu lịch sử
-   - Đóng tab khi AI đang chạy -> mở lại web vẫn tự nhận bài AI đã soạn xong
+   QUỲNH MÈO STUDIO — FRONTEND V8 (AUTO-EXTRACT + 2-3 LINE AI SUMMARY + FAST SYNC)
+   - Dán vào "Nội dung nguồn hàng" -> tự trích xuất tức thì mọi mục + "Mô tả bài bán hàng"
+   - Đẩy "Mô tả bài bán hàng" lên ngay dưới nguồn hàng; AI chỉ tóm tắt gọn 2-3 dòng ô này
+   - Nút gạt "Tự AI khi dán" cho phép tự động tóm tắt AI ngay sau khi dán
+   - Bỏ in đậm Unicode; gộp "Google Tài liệu & Đồng bộ" vào thẻ "Máy chủ" dưới cùng (gạt iOS ẩn mặc định)
+   - Gọi trực tiếp Google Apps Script (bỏ Cloudflare proxy), đồng bộ 2 thời điểm + khôi phục AI khi đóng tab
    ========================================================================== */
 
 const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyiiApox2Kxzb7dgeqBGfuxow3D1x0HmPia62UR8Z-CY9HbS53s6_k9IvbLjEGvsBAH/exec";
@@ -12,7 +12,7 @@ const DEFAULT_GOOGLE_DOC_URL = "https://docs.google.com/document/d/1mhJiGJP8EshB
 const DEFAULT_LOGO_SRC = "logo.png";
 
 const INITIAL_PULL_RETRY_MS = 5000;
-const AI_JOB_MAX_AGE_MS = 15 * 60 * 1000; // 15 phút
+const AI_JOB_MAX_AGE_MS = 15 * 60 * 1000;
 
 const STORAGE_KEYS = {
   GAS_URL: "sb_gas_url_v7",
@@ -20,7 +20,7 @@ const STORAGE_KEYS = {
   POSTS: "sb_posts_v2",
   DRAFT: "sb_draft_v2",
   INIT_PULLED: "sb_init_pulled_v7",
-  PENDING_AI: "sb_pending_ai_v7",
+  PENDING_AI: "sb_pending_ai_v8",
   THEME: "sb_theme_v1"
 };
 
@@ -48,8 +48,8 @@ const DEFAULT_SETTINGS = {
   deliveryText: "🚚 Hàng về sau 4-5 tuần (hoặc có thể sớm hơn)",
   contactText: "🏫 Ib Quỳnh 🔜 0944721976",
   dividerText: "----------------🌼🌼🌼----------------",
-  unicodeBoldDefault: false,
   autoSaveOnCopy: true,
+  autoAiOnPaste: false,
   extraPresets: {
     gomDelivery: "🚚 Hàng về sau 1-2 tuần (hoặc có thể sớm hơn)",
     sanShipping: "🛵Ship đồng giá 20-25k toàn quốc (freeship từ 3sp)",
@@ -79,7 +79,7 @@ const state = {
   pendingLogo: null,
   posts: [],
   editingId: null,
-  uploadLocked: true, // Thiết bị mới: khóa đẩy lên -> tải xuống trước -> mở 2 chiều
+  uploadLocked: true,
   syncPhase: "pull_only", // pull_only | ready
   hasLocalChanges: false,
   isSyncing: false,
@@ -341,25 +341,6 @@ function convertProductCode(code, codeMap = state.settings.codeMap) {
   return result;
 }
 
-function toUnicodeBold(text) {
-  if (!text) return "";
-  const nfd = String(text).normalize("NFD");
-  let out = "";
-  for (const ch of nfd) {
-    const code = ch.charCodeAt(0);
-    if (code >= 65 && code <= 90) {
-      out += String.fromCodePoint(0x1d5d4 + (code - 65));
-    } else if (code >= 97 && code <= 122) {
-      out += String.fromCodePoint(0x1d5ee + (code - 97));
-    } else if (code >= 48 && code <= 57) {
-      out += String.fromCodePoint(0x1d7ec + (code - 48));
-    } else {
-      out += ch;
-    }
-  }
-  return out;
-}
-
 function normalizeClosingDate(dayNum, monthNum, explicitYear) {
   const d = parseInt(dayNum, 10);
   const m = parseInt(monthNum, 10);
@@ -405,10 +386,33 @@ function cleanProductTitle(str) {
 }
 
 /**
- * Bóc tách Regex nâng cao:
- * - Gọt sạch dấu ngoặc / ký tự thừa sau mã SP (VD: "Boot nam – 81311 (")
- * - Bắt cả size quần áo S..4XL lẫn size giày/số (VD: "Size: 39-44")
- * - Bắt mô tả cả trong dấu ngoặc kép "..." lẫn dạng câu + gạch đầu dòng ✅ không có ngoặc kép
+ * Ghép các dòng mô tả sạch sẽ, tránh lỗi dấu câu kiểu "ạ., "
+ */
+function joinDescriptionLinesClean(linesArr) {
+  const parts = [];
+  for (const raw of linesArr || []) {
+    const s = String(raw || "").trim();
+    if (!s) continue;
+    parts.push(s);
+  }
+  if (!parts.length) return "";
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    const prev = out.trim();
+    const next = parts[i];
+    if (/[.!?]$/.test(prev)) {
+      out = prev + " " + next;
+    } else if (/[,;:]$/.test(prev)) {
+      out = prev + " " + next;
+    } else {
+      out = prev + ". " + next;
+    }
+  }
+  return out;
+}
+
+/**
+ * Bóc tách tự động toàn bộ thông tin nguồn hàng (tên, mã SP, giá, ngày chốt, size, màu, mô tả)
  */
 function parseRawInputRegex(rawText) {
   const text = String(rawText || "").replace(/\r\n/g, "\n").trim();
@@ -420,7 +424,6 @@ function parseRawInputRegex(rawText) {
     price: "",
     closeDate: "",
     closeYear: "",
-    rawDescription: "",
     salesCopy: "",
     sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", "4XL": "", other: "" },
     colorText: ""
@@ -428,7 +431,7 @@ function parseRawInputRegex(rawText) {
 
   if (!lines.length) return extracted;
 
-  // 1. Tên sản phẩm & mã số SP (cho phép ký tự rác như "(" ở cuối dòng)
+  // 1. Tên sản phẩm & mã số SP
   let titleLineIndex = 0;
   const firstLine = lines[0];
   const nameCodeMatch = firstLine.match(/^(.+?)\s*[-–—|]\s*#?(\d{2,})(?:\s*[^\p{L}\p{N}]+.*)?$/u);
@@ -470,7 +473,7 @@ function parseRawInputRegex(rawText) {
     if (fallbackPrice) extracted.price = fallbackPrice[1].trim();
   }
 
-  // 4. Bảng Size: dạng (S: ...) đến (4XL: ...)
+  // 4. Bảng Size: S..4XL + Freesize / Size giày
   const parenSizeRegex = /\(\s*(4XL|XXXXL|3XL|XXXL|2XL|XXL|XL|S|M|L)\s*[:\-–]\s*([^)]+)\)/gi;
   let sm;
   while ((sm = parenSizeRegex.exec(text)) !== null) {
@@ -494,7 +497,6 @@ function parseRawInputRegex(rawText) {
     if (freeMatch) {
       extracted.sizes.other = freeMatch[0].trim();
     } else {
-      // Bắt size giày / số: VD "Size: 39-44" hoặc "Sz 35-40"
       const numSizeMatch = text.match(/(?:size|sz)\s*[:\-]?\s*(\d{2}\s*[-–]\s*\d{2}[^\n]*)/i);
       if (numSizeMatch) {
         extracted.sizes.other = "Size " + numSizeMatch[1].trim();
@@ -526,16 +528,14 @@ function parseRawInputRegex(rawText) {
     }
   }
 
-  // 6. Nội dung mô tả bán hàng (ưu tiên trong ngoặc kép; nếu không có ngoặc kép, tự gom dòng mô tả sạch)
+  // 6. Trích xuất Mô tả bài bán hàng
   const quoteMatch = text.match(/["“]([\s\S]*?)["”]/);
   if (quoteMatch) {
-    const rawDesc = quoteMatch[1]
+    const descArr = quoteMatch[1]
       .split("\n")
       .map((l) => l.trim().replace(/^[-•*+✅✔✨👉]\s*/, ""))
-      .filter(Boolean)
-      .join("\n");
-    extracted.rawDescription = rawDesc;
-    extracted.salesCopy = rawDesc.replace(/\n+/g, ", ");
+      .filter(Boolean);
+    extracted.salesCopy = joinDescriptionLinesClean(descArr);
   } else {
     const descLines = [];
     for (let i = 0; i < lines.length; i++) {
@@ -545,28 +545,16 @@ function parseRawInputRegex(rawText) {
       if (/^(?:⏰|🛵|🚛|🚚|🏫|🌈|📏)?\s*(?:chốt\s*(?:hàng|order|đơn)|cước\s*\d|size\s*[:\-]|sz\s*[:\-]|-\s*sz|có\s+\d+\s+màu|có\s+nhiều\s+màu|có\s+1\s+set|sp\s+thực\s+tế|hàng\s+order|hàng\s+về\s+sau|ib\s+|#|---)/i.test(l)) {
         continue;
       }
-      if (/chỉ\s*#|giá\s*#|hot\s*20\d\d|trendy/i.test(l) && /#/.test(l)) continue;
+      if (/chỉ\s*#|giá\s*#|hot\s*20\d\d|trendy|bestselling/i.test(l) && /#/.test(l)) continue;
       const cleaned = l.replace(/^[✅✔✨👉•\-*+]+\s*/, "").trim();
       if (cleaned.length >= 4) descLines.push(cleaned);
     }
     if (descLines.length) {
-      extracted.rawDescription = descLines.join("\n");
-      extracted.salesCopy = descLines.join(", ");
+      extracted.salesCopy = joinDescriptionLinesClean(descLines);
     }
   }
 
   return extracted;
-}
-
-/**
- * Kiểm tra xem Regex đã bóc tách đủ trường chính chưa để bật chế độ AI Siêu Tốc
- */
-function canUseFastAiMode(parsed) {
-  if (!parsed) return false;
-  const hasName = !!parsed.productName;
-  const hasPrice = !!parsed.price;
-  const hasDesc = !!(parsed.rawDescription && parsed.rawDescription.length >= 12);
-  return hasName && hasPrice && hasDesc;
 }
 
 // ==================== FORM READ / WRITE & TEMPLATE RENDER ====================
@@ -596,7 +584,6 @@ function readFormData() {
       other: $("sizeOther").value.trim()
     },
     colorText: $("colorText").value.trim().replace(/^🌈\s*/, ""),
-    unicodeBold: $("toggleUnicodeBold").checked,
     overrideShipping: normalizeShippingText($("overrideShipping").value),
     overrideDelivery: $("overrideDelivery").value.trim(),
     overrideContact: $("overrideContact").value.trim(),
@@ -628,10 +615,6 @@ function writeFormData(data) {
   $("sizeOther").value = sz.other || "";
 
   $("colorText").value = (data.colorText || "").replace(/^🌈\s*/, "");
-  if (typeof data.unicodeBold === "boolean") {
-    $("toggleUnicodeBold").checked = data.unicodeBold;
-  }
-
   $("overrideShipping").value = normalizeShippingText(data.overrideShipping || "");
   $("overrideDelivery").value = data.overrideDelivery || "";
   $("overrideContact").value = data.overrideContact || "";
@@ -718,8 +701,9 @@ function buildFinalPost(formData, settings = state.settings) {
   const lines = [];
   const preset = getPresetConfig(formData.preset || "order_4_5", settings);
 
+  // Luôn dùng chữ in hoa chuẩn (đã bỏ in đậm Unicode lỗi font)
   const upperTitle = (formData.productName || "TÊN SẢN PHẨM").toUpperCase();
-  lines.push(formData.unicodeBold ? toUnicodeBold(upperTitle) : upperTitle);
+  lines.push(upperTitle);
   lines.push(`💰Chỉ: ${formData.price || "..."}`);
   lines.push(normalizeShippingText(formData.overrideShipping || preset.shipping));
   lines.push("");
@@ -832,7 +816,6 @@ async function callBackendApi(payload, signal = null) {
     throw new Error("Chưa có link Google Apps Script. Vào Cài đặt → Máy chủ để nhập link.");
   }
 
-  // Gửi text/plain trực tiếp tới Google Apps Script (không qua Cloudflare proxy -> không CORS, không lỗi 524)
   const response = await fetch(url, {
     method: "POST",
     headers: {
@@ -848,7 +831,7 @@ async function callBackendApi(payload, signal = null) {
   try {
     json = JSON.parse(text);
   } catch (_) {
-    throw new Error(`Máy chủ Google Apps Script không trả về JSON hợp lệ (HTTP ${response.status}). Kiểm tra quyền triển khai Bất kỳ ai (Anyone).`);
+    throw new Error(`Máy chủ Google Apps Script không trả về JSON hợp lệ (HTTP ${response.status}).`);
   }
 
   if (!response.ok || json.ok === false) {
@@ -858,19 +841,24 @@ async function callBackendApi(payload, signal = null) {
   return json;
 }
 
-// ==================== AI ACTIONS + BACKGROUND TAB-CLOSE RECOVERY ====================
+// ==================== AUTO-EXTRACT & FOCUSED AI SUMMARIZE (ONLY #salesCopy) ====================
 
-function applyParsedToForm(parsed, rawText) {
+function extractFromRawAndFill(rawText, showNotice = false) {
+  const text = String(rawText || "").trim();
+  if (!text) return null;
+
+  const parsed = parseRawInputRegex(text);
   const current = readFormData();
-  const merged = {
+
+  writeFormData({
     ...current,
     rawInput: rawText,
-    productName: parsed.productName || current.productName,
-    productCode: parsed.productCode || current.productCode,
-    price: parsed.price || current.price,
-    closeDate: parsed.closeDate || current.closeDate,
-    closeYear: parsed.closeYear || current.closeYear || String(new Date().getFullYear()),
-    salesCopy: parsed.salesCopy || current.salesCopy,
+    productName: parsed.productName || "",
+    productCode: parsed.productCode || "",
+    price: parsed.price || "",
+    closeDate: parsed.closeDate || "",
+    closeYear: parsed.closeYear || String(new Date().getFullYear()),
+    salesCopy: parsed.salesCopy || "",
     sizes: {
       S: (parsed.sizes && parsed.sizes.S) || "",
       M: (parsed.sizes && parsed.sizes.M) || "",
@@ -881,43 +869,14 @@ function applyParsedToForm(parsed, rawText) {
       "4XL": (parsed.sizes && parsed.sizes["4XL"]) || "",
       other: (parsed.sizes && parsed.sizes.other) || ""
     },
-    colorText: parsed.colorText || current.colorText
-  };
-  writeFormData(merged);
-}
+    colorText: parsed.colorText || ""
+  });
 
-function applyAiParseResult(res, regexParsed, rawText) {
-  const aiData = res.data || {};
-  const combined = {
-    productName: regexParsed.productName || aiData.productName || "",
-    productCode: regexParsed.productCode || aiData.productCode || "",
-    price: regexParsed.price || aiData.price || "",
-    closeDate: regexParsed.closeDate || "",
-    closeYear: regexParsed.closeYear || "",
-    salesCopy: aiData.salesCopy || res.salesCopy || regexParsed.salesCopy || "",
-    sizes: {
-      S: regexParsed.sizes.S || (aiData.sizes && aiData.sizes.S) || "",
-      M: regexParsed.sizes.M || (aiData.sizes && aiData.sizes.M) || "",
-      L: regexParsed.sizes.L || (aiData.sizes && aiData.sizes.L) || "",
-      XL: regexParsed.sizes.XL || (aiData.sizes && aiData.sizes.XL) || "",
-      "2XL": regexParsed.sizes["2XL"] || (aiData.sizes && aiData.sizes["2XL"]) || "",
-      "3XL": regexParsed.sizes["3XL"] || (aiData.sizes && aiData.sizes["3XL"]) || "",
-      "4XL": regexParsed.sizes["4XL"] || (aiData.sizes && aiData.sizes["4XL"]) || "",
-      other: regexParsed.sizes.other || (aiData.sizes && aiData.sizes.other) || ""
-    },
-    colorText: regexParsed.colorText || aiData.colorText || ""
-  };
-
-  if (!combined.closeDate && aiData.closeDate) {
-    const dm = String(aiData.closeDate).match(/(\d{1,2})\s*[\/\-\.]\s*(\d{1,2})(?:\s*[\/\-\.]\s*(\d{2,4}))?/);
-    if (dm) {
-      const norm = normalizeClosingDate(dm[1], dm[2], dm[3]);
-      combined.closeDate = norm.closeDate;
-      combined.closeYear = norm.closeYear;
-    }
+  if (showNotice) {
+    setAiFeedback("Đã trích xuất tự động vào biểu mẫu & ô Mô tả bài bán hàng.", "info");
+    showToast("Đã trích xuất xong vào biểu mẫu!", "success");
   }
-
-  applyParsedToForm(combined, rawText);
+  return parsed;
 }
 
 function showMobileJumpHint() {
@@ -933,32 +892,37 @@ function showMobileJumpHint() {
 function handleQuickParse() {
   const rawText = $("rawInput").value.trim();
   if (!rawText) {
-    showToast("Vui lòng dán nội dung gốc trước khi bóc tách.", "warning");
+    showToast("Vui lòng dán nội dung nguồn hàng trước.", "warning");
     $("rawInput").focus();
     return;
   }
-  const parsed = parseRawInputRegex(rawText);
-  applyParsedToForm(parsed, rawText);
-  setAiFeedback("Đã bóc tách nhanh thông tin vào biểu mẫu.", "info");
-  showToast("Đã bóc tách nhanh!", "success");
+  extractFromRawAndFill(rawText, true);
   showMobileJumpHint();
 }
 
-async function handleAiAnalyze() {
+/**
+ * TỐI ƯU AI: Chỉ gửi duy nhất văn bản trong ô "Mô tả bài bán hàng" (#salesCopy)
+ * để AI tóm tắt ngắn gọn 2-3 dòng (nhanh ~3-8 giây)
+ */
+async function handleAiSummarize(isVariation = false) {
   if (state.aiBusy) return;
-  const rawText = $("rawInput").value.trim();
-  if (!rawText) {
-    showToast("Vui lòng dán nội dung nguồn hàng vào ô trước.", "warning");
-    $("rawInput").focus();
+
+  // Nếu #salesCopy đang trống nhưng #rawInput có nội dung -> tự trích xuất trước
+  let descText = $("salesCopy").value.trim();
+  if (!descText && $("rawInput").value.trim()) {
+    extractFromRawAndFill($("rawInput").value, false);
+    descText = $("salesCopy").value.trim();
+  }
+
+  if (!descText) {
+    showToast("Chưa có văn bản trong ô Mô tả bài bán hàng để AI tóm tắt.", "warning");
+    $("salesCopy").focus();
     return;
   }
 
-  const regexParsed = parseRawInputRegex(rawText);
-  applyParsedToForm(regexParsed, rawText);
-
   const style = $("aiStyleSelect").value;
-  const fastMode = canUseFastAiMode(regexParsed);
-  const jobId = generateId("ai_");
+  const productName = $("productName").value.trim();
+  const jobId = generateId("sum_");
   const controller = new AbortController();
 
   state.aiAbortController = controller;
@@ -967,12 +931,8 @@ async function handleAiAnalyze() {
   setCatModalOpen(true);
   setAiFeedback("");
 
-  // Lưu phiên AI xuống máy để nếu người dùng đóng tab giữa chừng, mở lại vẫn nhận được kết quả!
   savePendingAiJob({
     jobId,
-    kind: "parse",
-    rawText,
-    regexParsed,
     startedAt: Date.now()
   });
 
@@ -980,25 +940,29 @@ async function handleAiAnalyze() {
 
   try {
     const res = await callBackendApi({
-      action: "ai_parse",
+      action: "ai_summarize",
       jobId,
-      fastMode,
-      rawText: fastMode ? "" : rawText,
-      productName: regexParsed.productName,
-      description: regexParsed.rawDescription || rawText,
-      regexDraft: fastMode ? undefined : regexParsed,
-      style
+      productName,
+      description: descText,
+      style,
+      variation: !!isVariation
     }, controller.signal);
 
     if (state.aiCancelled) return;
 
     savePendingAiJob(null);
-    applyAiParseResult(res, regexParsed, rawText);
+    const nextCopy = String(res.salesCopy || (res.data && res.data.salesCopy) || "").trim();
+    if (!nextCopy) {
+      throw new Error("AI không trả về đoạn mô tả hợp lệ.");
+    }
+
+    $("salesCopy").value = nextCopy;
+    renderPreview();
     succeeded = true;
 
-    const speedNote = res.elapsedMs ? ` (${(res.elapsedMs / 1000).toFixed(1)}s)` : "";
-    setAiFeedback(`Hoàn tất! Bài bán hàng đã soạn xong${speedNote}.`, "success");
-    showToast("Đã soạn xong bài bán hàng!", "success");
+    const sec = res.elapsedMs ? ` trong ${(res.elapsedMs / 1000).toFixed(1)}s` : "";
+    setAiFeedback(`Đã tóm tắt mô tả ngắn gọn 2-3 dòng${sec} (${res.model || "Gemini"}).`, "success");
+    showToast(`Đã tóm tắt xong${sec}!`, "success");
     showMobileJumpHint();
   } catch (err) {
     if (state.aiCancelled || (err && err.name === "AbortError")) {
@@ -1017,87 +981,19 @@ async function handleAiAnalyze() {
     setAiLoading(false);
   }
 
-  // THỜI ĐIỂM ĐỒNG BỘ 1: Ngay sau khi AI soạn xong bài
+  // THỜI ĐIỂM ĐỒNG BỘ 1: Ngay sau khi AI tóm tắt xong
   if (succeeded && !state.uploadLocked && state.syncPhase === "ready") {
     runTwoWaySync(false, "auto");
   }
 }
 
-async function handleAiRewriteOnly() {
-  if (state.aiBusy) return;
-  const formData = readFormData();
-  const sourceDesc = formData.salesCopy || formData.rawInput;
-  if (!sourceDesc) {
-    showToast("Chưa có mô tả sản phẩm để AI viết lại.", "warning");
-    return;
-  }
-
-  const style = $("aiStyleSelect").value;
-  const jobId = generateId("rw_");
-  const controller = new AbortController();
-
-  state.aiAbortController = controller;
-  state.aiCancelled = false;
-  setAiLoading(true);
-  setCatModalOpen(true);
-
-  savePendingAiJob({
-    jobId,
-    kind: "rewrite",
-    startedAt: Date.now()
-  });
-
-  let succeeded = false;
-
-  try {
-    const res = await callBackendApi({
-      action: "ai_rewrite",
-      jobId,
-      productName: formData.productName,
-      description: sourceDesc,
-      style
-    }, controller.signal);
-
-    if (state.aiCancelled) return;
-
-    savePendingAiJob(null);
-    if (res.salesCopy) {
-      $("salesCopy").value = res.salesCopy.trim();
-      renderPreview();
-      succeeded = true;
-      showToast("Đã viết lại đoạn mô tả kiểu mới!", "success");
-      showMobileJumpHint();
-    }
-  } catch (err) {
-    if (state.aiCancelled || (err && err.name === "AbortError")) {
-      savePendingAiJob(null);
-      showToast("Đã dừng soạn bài.");
-    } else {
-      savePendingAiJob(null);
-      showToast("Lỗi viết lại AI: " + err.message, "error");
-    }
-  } finally {
-    state.aiAbortController = null;
-    state.aiCancelled = false;
-    setCatModalOpen(false);
-    setAiLoading(false);
-  }
-
-  if (succeeded && !state.uploadLocked && state.syncPhase === "ready") {
-    runTwoWaySync(false, "auto");
-  }
-}
-
-/**
- * Khôi phục kết quả AI nếu trước đó người dùng đóng tab khi AI đang soạn
- */
 async function checkPendingAiJobOnStartup(attempt = 0) {
   const job = loadPendingAiJob();
   if (!job || state.aiCancelled) return;
 
   if (attempt === 0) {
     setAiLoading(true);
-    setAiFeedback("Phát hiện bài AI đang soạn từ phiên trước, đang kiểm tra kết quả từ máy chủ...", "info");
+    setAiFeedback("Đang nhận lại đoạn mô tả AI đang tóm tắt từ phiên trước...", "info");
   }
 
   try {
@@ -1110,15 +1006,14 @@ async function checkPendingAiJobOnStartup(attempt = 0) {
 
     if (res.status === "done" && res.result) {
       savePendingAiJob(null);
-      if (job.kind === "parse") {
-        applyAiParseResult(res.result, job.regexParsed || parseRawInputRegex(job.rawText || ""), job.rawText || "");
-      } else if (job.kind === "rewrite" && res.result.salesCopy) {
-        $("salesCopy").value = String(res.result.salesCopy).trim();
+      const copy = String(res.result.salesCopy || (res.result.data && res.result.data.salesCopy) || "").trim();
+      if (copy) {
+        $("salesCopy").value = copy;
         renderPreview();
       }
       setAiLoading(false);
-      setAiFeedback("Đã nhận lại bài AI vừa soạn xong từ phiên trước!", "success");
-      showToast("Đã nhận lại bài AI vừa soạn xong!", "success");
+      setAiFeedback("Đã nhận lại mô tả AI tóm tắt từ phiên trước!", "success");
+      showToast("Đã nhận lại mô tả AI!", "success");
       showMobileJumpHint();
       if (!state.uploadLocked && state.syncPhase === "ready") {
         runTwoWaySync(false, "auto");
@@ -1126,8 +1021,8 @@ async function checkPendingAiJobOnStartup(attempt = 0) {
       return;
     }
 
-    if (res.status === "running" && attempt < 15) {
-      state.aiPollTimer = setTimeout(() => checkPendingAiJobOnStartup(attempt + 1), 2500);
+    if (res.status === "running" && attempt < 12) {
+      state.aiPollTimer = setTimeout(() => checkPendingAiJobOnStartup(attempt + 1), 2000);
       return;
     }
 
@@ -1138,9 +1033,8 @@ async function checkPendingAiJobOnStartup(attempt = 0) {
       return;
     }
 
-    // Chưa thấy kết quả trong cache sau thời gian chờ
-    if (attempt < 4 && Date.now() - Number(job.startedAt || 0) < 40000) {
-      state.aiPollTimer = setTimeout(() => checkPendingAiJobOnStartup(attempt + 1), 2500);
+    if (attempt < 3 && Date.now() - Number(job.startedAt || 0) < 30000) {
+      state.aiPollTimer = setTimeout(() => checkPendingAiJobOnStartup(attempt + 1), 2000);
       return;
     }
 
@@ -1148,8 +1042,8 @@ async function checkPendingAiJobOnStartup(attempt = 0) {
     setAiLoading(false);
     setAiFeedback("");
   } catch (_) {
-    if (attempt < 3) {
-      state.aiPollTimer = setTimeout(() => checkPendingAiJobOnStartup(attempt + 1), 3000);
+    if (attempt < 2) {
+      state.aiPollTimer = setTimeout(() => checkPendingAiJobOnStartup(attempt + 1), 2500);
     } else {
       savePendingAiJob(null);
       setAiLoading(false);
@@ -1178,9 +1072,9 @@ function stopAiGeneration() {
 
 function setAiLoading(loading) {
   state.aiBusy = loading;
-  $("btnAiAnalyze").disabled = loading;
+  $("btnAiSummarize").disabled = loading;
   $("btnAiRewriteOnly").disabled = loading;
-  $("btnAiAnalyzeLabel").textContent = loading ? "Đang soạn bài..." : "Nhận diện & Viết lại AI";
+  $("btnAiSummarizeLabel").textContent = loading ? "Đang tóm tắt..." : "AI tóm tắt (2-3 dòng)";
   const stopBtn = $("btnStopAi");
   if (stopBtn) stopBtn.classList.toggle("hidden", !loading);
 }
@@ -1286,7 +1180,7 @@ function handleSaveHistory(silent = false) {
   persistPostsLocal();
   renderHistory();
 
-  // THỜI ĐIỂM ĐỒNG BỘ 2: Ngay khi bấm Lưu lịch sử (hoặc Sao chép & Lưu) -> đồng bộ Sheet + ghi lên đầu Google Docs
+  // THỜI ĐIỂM ĐỒNG BỘ 2: Ngay khi bấm Lưu lịch sử / Sao chép & Lưu
   if (!state.uploadLocked && state.syncPhase === "ready") {
     runTwoWaySync(false, "up", savedRecord);
   }
@@ -1306,7 +1200,6 @@ function handleNewPost() {
     salesCopy: "",
     sizes: { S: "", M: "", L: "", XL: "", "2XL": "", "3XL": "", "4XL": "", other: "" },
     colorText: "",
-    unicodeBold: !!state.settings.unicodeBoldDefault,
     overrideShipping: "",
     overrideDelivery: "",
     overrideContact: "",
@@ -1362,12 +1255,8 @@ function getFilteredHistoryPosts() {
 
   return activePosts.filter((item) => {
     const d = item.data || {};
-    if (batchKey && getBatchKeyForPost(item) !== batchKey) {
-      return false;
-    }
-    if (dateFilter && !(d.closeDate || "").includes(dateFilter)) {
-      return false;
-    }
+    if (batchKey && getBatchKeyForPost(item) !== batchKey) return false;
+    if (dateFilter && !(d.closeDate || "").includes(dateFilter)) return false;
     if (!q) return true;
     const hay = [
       d.productName,
@@ -1559,16 +1448,8 @@ function handleExportBatchCsv() {
   }
 
   const headers = [
-    "STT",
-    "Đợt / Ngày chốt",
-    "Tên sản phẩm",
-    "Mã SP",
-    "Mã chữ",
-    "Giá",
-    "Bảng Size",
-    "Màu sắc",
-    "Ngày tạo",
-    "Nội dung bài đăng"
+    "STT", "Đợt / Ngày chốt", "Tên sản phẩm", "Mã SP", "Mã chữ",
+    "Giá", "Bảng Size", "Màu sắc", "Ngày tạo", "Nội dung bài đăng"
   ];
 
   const rows = list.map((item, idx) => {
@@ -1584,16 +1465,8 @@ function handleExportBatchCsv() {
     const codeTag = (item.hashtags && item.hashtags.code) || "";
 
     return [
-      idx + 1,
-      batchText,
-      d.productName || "",
-      d.productCode || "",
-      codeTag,
-      d.price || "",
-      sizeSummary,
-      d.colorText || "",
-      createdStr,
-      item.finalPost || ""
+      idx + 1, batchText, d.productName || "", d.productCode || "", codeTag,
+      d.price || "", sizeSummary, d.colorText || "", createdStr, item.finalPost || ""
     ]
       .map(csvCell)
       .join(",");
@@ -1676,7 +1549,7 @@ function handlePruneOldPosts() {
 function handleOpenGoogleDoc() {
   const docUrl = getActiveGoogleDocUrl();
   if (!docUrl) {
-    showToast("Chưa có link Google Tài liệu trong Cài đặt.", "warning");
+    showToast("Chưa có link Google Tài liệu trong mục Máy chủ.", "warning");
     return;
   }
   window.open(docUrl, "_blank", "noopener,noreferrer");
@@ -1821,29 +1694,40 @@ function handleResetSettings() {
 }
 
 async function handleSaveServerUrl() {
-  const newUrl = $("cfgGasUrl").value.trim();
-  if (!newUrl || !/^https?:\/\//i.test(newUrl)) {
-    showToast("Vui lòng nhập đường dẫn Google Apps Script hợp lệ (bắt đầu bằng https://).", "warning");
+  const newGasUrl = $("cfgGasUrl").value.trim();
+  const newDocUrl = $("cfgGoogleDocUrl").value.trim() || DEFAULT_GOOGLE_DOC_URL;
+
+  if (!newGasUrl || !/^https?:\/\//i.test(newGasUrl)) {
+    showToast("Vui lòng nhập đường dẫn Google Apps Script hợp lệ (https://...).", "warning");
     return;
   }
-  state.gasUrl = newUrl;
+
+  state.gasUrl = newGasUrl;
+  state.settings.googleDocUrl = newDocUrl;
+  state.settings.updatedAt = Date.now();
+  state.hasLocalChanges = true;
+
   try {
-    localStorage.setItem(STORAGE_KEYS.GAS_URL, newUrl);
+    localStorage.setItem(STORAGE_KEYS.GAS_URL, newGasUrl);
   } catch (_) {}
-  showToast("Đã lưu link máy chủ! Đang kiểm tra kết nối...", "info");
-  await handleTestAndPull();
+  persistSettingsLocal();
+
+  await testConnectionAndPull();
 }
 
 function handleResetServerUrl() {
   state.gasUrl = DEFAULT_GAS_URL;
+  state.settings.googleDocUrl = DEFAULT_GOOGLE_DOC_URL;
   $("cfgGasUrl").value = DEFAULT_GAS_URL;
+  $("cfgGoogleDocUrl").value = DEFAULT_GOOGLE_DOC_URL;
   try {
     localStorage.removeItem(STORAGE_KEYS.GAS_URL);
   } catch (_) {}
-  showToast("Đã khôi phục link máy chủ mặc định.");
+  persistSettingsLocal();
+  showToast("Đã khôi phục link Máy chủ & Google Tài liệu mặc định.");
 }
 
-async function handleTestAndPull() {
+async function testConnectionAndPull() {
   const infoBox = $("connectionInfo");
   infoBox.className = "connection-info ok";
   infoBox.textContent = "Đang kiểm tra kết nối trực tiếp tới Google Apps Script...";
@@ -1855,7 +1739,7 @@ async function handleTestAndPull() {
     });
     const keyCount = Number(ping.keyCount || (ping.hasGeminiKey ? 1 : 0));
     const aiStatus = keyCount > 0
-      ? `Sẵn sàng (${keyCount} khóa Gemini API${keyCount > 1 ? " — tự chuyển khi hết lượt" : ""})`
+      ? `Sẵn sàng (${keyCount} khóa Gemini API${keyCount > 1 ? " — tự chuyển khi lỗi/hết lượt" : ""})`
       : "Chưa có GEMINI_API_KEY trong Apps Script";
     const docStatus = ping.docReady
       ? `Đã kết nối (${ping.docTitle || "Google Tài liệu"})`
@@ -1869,7 +1753,8 @@ async function handleTestAndPull() {
       • Trạng thái AI: ${escapeHtml(aiStatus)}
     `;
 
-    await performPullDownThenUnlock(true);
+    await performPullDownThenUnlock(false);
+    showToast("Đã kết nối & đồng bộ thành công!", "success");
   } catch (err) {
     infoBox.className = "connection-info err";
     infoBox.textContent = "Kết nối thất bại: " + err.message;
@@ -1888,6 +1773,7 @@ function sanitizeLoadedSettings(raw) {
   };
   merged.shippingText = normalizeShippingText(merged.shippingText);
   if (typeof merged.autoSaveOnCopy !== "boolean") merged.autoSaveOnCopy = true;
+  if (typeof merged.autoAiOnPaste !== "boolean") merged.autoAiOnPaste = false;
   if (!merged.fbAuthorName) merged.fbAuthorName = DEFAULT_SETTINGS.fbAuthorName;
   if (!merged.googleDocUrl) merged.googleDocUrl = DEFAULT_GOOGLE_DOC_URL;
   return merged;
@@ -1929,7 +1815,7 @@ function loadLocalData() {
   } catch (_) {}
 }
 
-// ==================== SMART 2-POINT SYNC ENGINE (NO 10s POLLING, PAUSED DURING AI) ====================
+// ==================== SMART 2-POINT SYNC ENGINE ====================
 
 function updateSyncBadge(status, text) {
   const pill = $("syncStatusPill");
@@ -1988,10 +1874,6 @@ function applyServerSnapshot(res, isInitialPull = false) {
   }
 }
 
-/**
- * GIAI ĐOẠN KHỞI TẠO (Khi mở web):
- * Khóa đồng bộ lên -> Đồng bộ xuống từ máy chủ -> Mở khóa sẵn sàng
- */
 async function performPullDownThenUnlock(replaceLocal = false) {
   if (state.isSyncing || state.aiBusy) return;
   clearRetryTimer();
@@ -2037,13 +1919,8 @@ async function performPullDownThenUnlock(replaceLocal = false) {
   }
 }
 
-/**
- * ĐỒNG BỘ HAI CHIỀU THEO SỰ KIỆN (Chỉ gọi khi AI soạn xong, khi Lưu lịch sử, hoặc khi bấm nút ↻)
- * - Tự động tạm dừng nếu AI đang chạy (state.aiBusy === true)
- * - Nếu có docPost (vừa bấm Lưu lịch sử / Copy & Lưu), máy chủ đồng thời chèn lên đầu Google Tài liệu
- */
 async function runTwoWaySync(isManual = false, directionHint = "auto", docPost = null) {
-  if (state.aiBusy) return; // Tạm dừng hoàn toàn khi AI đang soạn bài
+  if (state.aiBusy) return;
   if (state.isSyncing) return;
 
   if (state.uploadLocked || state.syncPhase !== "ready") {
@@ -2090,13 +1967,7 @@ async function runTwoWaySync(isManual = false, directionHint = "auto", docPost =
 function startSyncLifecycle() {
   clearRetryTimer();
   const alreadyInitialized = !!localStorage.getItem(STORAGE_KEYS.INIT_PULLED);
-  if (!alreadyInitialized) {
-    // Thiết bị mới: khóa đẩy lên -> tải xuống hoàn toàn trước -> mở khóa
-    performPullDownThenUnlock(true);
-  } else {
-    // Thiết bị cũ: kéo dữ liệu mới nhất 1 lần lúc mở web (không lặp 10s nữa)
-    performPullDownThenUnlock(false);
-  }
+  performPullDownThenUnlock(!alreadyInitialized);
 }
 
 // ==================== BACKUP EXPORT / IMPORT ====================
@@ -2148,7 +2019,7 @@ function handleImportJson(e) {
   reader.readAsText(file);
 }
 
-// ==================== NAVIGATION & MOBILE BOTTOM DOCK AUTO-HIDE ====================
+// ==================== NAVIGATION & MOBILE BOTTOM DOCK ====================
 
 function switchView(viewName) {
   $("navEditor").classList.toggle("active", viewName === "editor");
@@ -2233,9 +2104,10 @@ function setupKeyboardShortcuts() {
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) return;
 
-    if (e.key === "Enter" && document.activeElement === $("rawInput")) {
+    // Ctrl + Enter trong ô nguồn hàng hoặc ô Mô tả -> AI tóm tắt ngay
+    if (e.key === "Enter" && (document.activeElement === $("rawInput") || document.activeElement === $("salesCopy"))) {
       e.preventDefault();
-      handleAiAnalyze();
+      handleAiSummarize(false);
       return;
     }
 
@@ -2260,15 +2132,32 @@ function bindEvents() {
 
   $("btnManualSync").addEventListener("click", () => {
     if (state.aiBusy) {
-      showToast("AI đang soạn bài, đồng bộ sẽ tự chạy ngay sau khi xong.", "info");
+      showToast("AI đang tóm tắt, đồng bộ sẽ tự chạy ngay sau khi xong.", "info");
       return;
     }
     runTwoWaySync(true, state.hasLocalChanges ? "up" : "down");
   });
 
+  // TỰ ĐỘNG TRÍCH XUẤT NGAY KHI DÁN vào ô Nội dung nguồn hàng (+ tự gọi AI nếu bật gạt "Tự AI khi dán")
+  $("rawInput").addEventListener("paste", () => {
+    setTimeout(() => {
+      const val = $("rawInput").value;
+      if (!val.trim()) return;
+      extractFromRawAndFill(val, false);
+      if ($("toggleAutoAiOnPaste").checked) {
+        handleAiSummarize(false);
+      } else {
+        setAiFeedback("Đã trích xuất tự động! Bạn có thể sửa tay hoặc bấm \"AI tóm tắt (2-3 dòng)\".", "info");
+      }
+    }, 20);
+  });
+
   $("btnLoadSample").addEventListener("click", () => {
     $("rawInput").value = SAMPLE_RAW_INPUT;
-    handleQuickParse();
+    extractFromRawAndFill(SAMPLE_RAW_INPUT, true);
+    if ($("toggleAutoAiOnPaste").checked) {
+      handleAiSummarize(false);
+    }
   });
   $("btnClearRaw").addEventListener("click", () => {
     $("rawInput").value = "";
@@ -2276,10 +2165,22 @@ function bindEvents() {
     $("rawInput").focus();
   });
   $("btnQuickParse").addEventListener("click", handleQuickParse);
-  $("btnAiAnalyze").addEventListener("click", handleAiAnalyze);
-  $("btnAiRewriteOnly").addEventListener("click", handleAiRewriteOnly);
+
+  // AI buttons inside Mô tả bài bán hàng
+  $("btnAiSummarize").addEventListener("click", () => handleAiSummarize(false));
+  $("btnAiRewriteOnly").addEventListener("click", () => handleAiSummarize(true));
   $("btnStopAi").addEventListener("click", stopAiGeneration);
   $("btnStopAiModal").addEventListener("click", stopAiGeneration);
+
+  $("toggleAutoAiOnPaste").addEventListener("change", () => {
+    state.settings.autoAiOnPaste = $("toggleAutoAiOnPaste").checked;
+    persistSettingsLocal();
+    showToast(
+      state.settings.autoAiOnPaste
+        ? "Đã bật: Tự động gọi AI tóm tắt 2-3 dòng ngay khi dán nguồn hàng."
+        : "Đã tắt: Chỉ trích xuất tự động, gọi AI khi bạn bấm nút."
+    );
+  });
 
   $("btnMobileJumpPreview").addEventListener("click", () => {
     $("btnMobileJumpPreview").classList.add("hidden");
@@ -2326,12 +2227,6 @@ function bindEvents() {
     }
   });
 
-  $("toggleUnicodeBold").addEventListener("change", () => {
-    state.settings.unicodeBoldDefault = $("toggleUnicodeBold").checked;
-    persistSettingsLocal();
-    renderPreview();
-  });
-
   document.querySelectorAll(".quick-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
       $("colorText").value = pill.dataset.color || "";
@@ -2359,7 +2254,6 @@ function bindEvents() {
   $("btnResetLogo").addEventListener("click", handleResetLogo);
   $("btnSaveSettings").addEventListener("click", handleSaveSettings);
   $("btnResetSettings").addEventListener("click", handleResetSettings);
-  $("btnTestAndPull").addEventListener("click", handleTestAndPull);
   $("btnExportJson").addEventListener("click", handleExportJson);
   $("inputImportJson").addEventListener("change", handleImportJson);
 
@@ -2367,7 +2261,7 @@ function bindEvents() {
   $("btnOpenGoogleDocHistory").addEventListener("click", handleOpenGoogleDoc);
   $("btnOpenGoogleDocSettings").addEventListener("click", handleOpenGoogleDoc);
 
-  // Server Box iOS Toggle (hidden by default)
+  // Bottom Server & Google Docs Box iOS Toggle (hidden by default)
   $("toggleServerBox").addEventListener("change", () => {
     const show = $("toggleServerBox").checked;
     $("serverConfigBody").classList.toggle("hidden", !show);
@@ -2446,6 +2340,7 @@ function initApp() {
   setupPwa();
 
   $("toggleAutoSaveOnCopy").checked = state.settings.autoSaveOnCopy !== false;
+  $("toggleAutoAiOnPaste").checked = !!state.settings.autoAiOnPaste;
   updateCopyButtonLabel();
   renderSettingsForm();
 
@@ -2454,13 +2349,11 @@ function initApp() {
     writeFormData(draft);
   } else {
     $("closeYear").value = String(new Date().getFullYear());
-    $("toggleUnicodeBold").checked = !!state.settings.unicodeBoldDefault;
     renderPreview();
   }
 
   renderHistory();
 
-  // Kiểm tra trước xem có bài AI đang chạy dở từ phiên vừa đóng tab không
   const pendingJob = loadPendingAiJob();
   if (pendingJob) {
     checkPendingAiJobOnStartup(0).finally(() => {

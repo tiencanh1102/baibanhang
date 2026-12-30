@@ -1,4 +1,4 @@
-const CACHE_NAME = "quynh-meo-studio-v7";
+const CACHE_NAME = "quynh-meo-studio-v8";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -33,7 +33,6 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Ảnh tĩnh: Cache-first
   if (/\.(png|jpg|jpeg|webp|svg|ico)$/i.test(url.pathname)) {
     event.respondWith(
       caches.match(req).then((cached) => {
@@ -50,7 +49,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // HTML / CSS / JS: Network-first để luôn nhận bản cập nhật mới
   event.respondWith(
     fetch(req)
       .then((resp) => {

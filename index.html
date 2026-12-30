@@ -76,9 +76,9 @@
     <!-- ==================== VIEW 1: EDITOR ==================== -->
     <section id="viewEditor" class="view-section active">
       <div class="workspace-grid">
-        <!-- LEFT COLUMN: SOURCE PASTE + COMPACT STRUCTURED FORM -->
+        <!-- LEFT COLUMN: SOURCE PASTE -> AI DESCRIPTION -> STRUCTURED DETAILS -->
         <div class="col-left">
-          <!-- Source Content Card -->
+          <!-- Card 1: Source Content (Auto-extracts all fields immediately on paste) -->
           <div class="card card-elevated">
             <div class="card-header">
               <div class="card-header-left">
@@ -88,34 +88,58 @@
                 <h2 class="card-title">Nội dung nguồn hàng</h2>
               </div>
               <div class="card-actions-inline">
+                <button type="button" class="btn-ghost-sm" id="btnQuickParse" title="Trích xuất lại toàn bộ thông tin xuống biểu mẫu">Trích xuất</button>
                 <button type="button" class="btn-ghost-sm" id="btnLoadSample" title="Dán bài mẫu để dùng thử">Mẫu thử</button>
                 <button type="button" class="btn-ghost-sm" id="btnClearRaw" title="Xóa nội dung gốc">Xóa</button>
               </div>
             </div>
 
             <div class="card-body">
-              <textarea id="rawInput" class="textarea-raw" rows="5" placeholder="Dán bài từ nguồn hàng vào đây... (Ctrl + Enter để AI soạn ngay)"></textarea>
+              <textarea id="rawInput" class="textarea-raw" rows="4" placeholder="Dán bài từ nguồn hàng vào đây — web tự động trích xuất ngay toàn bộ tên, giá, size, màu, hashtag &amp; mô tả xuống bên dưới..."></textarea>
+            </div>
+          </div>
+
+          <!-- Card 2: Sales Description (Auto-extracted, Manual Edit OR Fast 2-3 Line AI Summary) -->
+          <div class="card card-elevated desc-ai-card">
+            <div class="card-header">
+              <div class="card-header-left">
+                <span class="header-icon-dot" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
+                </span>
+                <h2 class="card-title">Mô tả bài bán hàng</h2>
+              </div>
+
+              <label class="toggle-wrap toggle-auto-ai" for="toggleAutoAiOnPaste" title="Bật để tự động gọi AI tóm tắt 2-3 dòng ngay khi bạn dán nội dung nguồn hàng">
+                <span class="toggle-label">Tự AI khi dán</span>
+                <span class="switch switch-sm">
+                  <input type="checkbox" id="toggleAutoAiOnPaste" />
+                  <span class="slider"></span>
+                </span>
+              </label>
+            </div>
+
+            <div class="card-body">
+              <textarea id="salesCopy" class="textarea textarea-desc" rows="4" placeholder="Nội dung mô tả sẽ tự động trích xuất vào đây khi bạn dán nguồn hàng. Bạn có thể sửa tay hoặc bấm AI tóm tắt gọn 2-3 dòng..."></textarea>
 
               <div class="ai-toolbar">
                 <div class="style-picker">
-                  <label for="aiStyleSelect" class="inline-label">Giọng văn:</label>
+                  <label for="aiStyleSelect" class="inline-label">Kiểu viết:</label>
                   <select id="aiStyleSelect" class="select-compact">
+                    <option value="ngan_gon">Ngắn gọn 2-3 dòng (mặc định)</option>
                     <option value="tu_nhien">Tự nhiên, thu hút</option>
-                    <option value="ngan_gon">Ngắn gọn, súc tích</option>
                     <option value="de_thuong">Dễ thương, nữ tính</option>
-                    <option value="chat_lieu">Tập trung chất liệu &amp; form</option>
+                    <option value="chat_lieu">Nhấn mạnh chất liệu &amp; form</option>
                   </select>
                 </div>
 
                 <div class="ai-buttons">
-                  <button type="button" class="btn-secondary" id="btnQuickParse" title="Bóc tách nhanh không cần gọi AI">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                    <span>Bóc tách nhanh</span>
-                  </button>
-                  <button type="button" class="btn-ai" id="btnAiAnalyze">
+                  <button type="button" class="btn-ai" id="btnAiSummarize">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
-                    <span id="btnAiAnalyzeLabel">Nhận diện &amp; Viết lại AI</span>
+                    <span id="btnAiSummarizeLabel">AI tóm tắt (2-3 dòng)</span>
                     <kbd class="kbd-hint">Ctrl↵</kbd>
+                  </button>
+                  <button type="button" class="btn-secondary" id="btnAiRewriteOnly" title="Viết lại một phiên bản diễn đạt khác">
+                    <span>Kiểu khác</span>
                   </button>
                   <button type="button" class="btn-stop-ai hidden" id="btnStopAi" title="Hủy yêu cầu AI đang chạy">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
@@ -127,7 +151,7 @@
             </div>
           </div>
 
-          <!-- Structured Form Card -->
+          <!-- Card 3: Structured Product Details -->
           <div class="card card-elevated">
             <div class="card-header">
               <div class="card-header-left">
@@ -185,19 +209,7 @@
                 </div>
               </div>
 
-              <!-- Row 3: Sales Description -->
-              <div class="field">
-                <div class="label-row">
-                  <label for="salesCopy" class="field-label">Mô tả bài bán hàng</label>
-                  <button type="button" class="btn-text-ai" id="btnAiRewriteOnly" title="Nhờ AI viết lại một phiên bản mới">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
-                    <span>Viết lại kiểu khác</span>
-                  </button>
-                </div>
-                <textarea id="salesCopy" class="textarea" rows="3" placeholder="VD: Chất mềm mại, ấm áp, thiết kế tay áo rộng, dáng áo suông dài, mix đồ nữ tính cực đẹp"></textarea>
-              </div>
-
-              <!-- Row 4: Sizes S -> 4XL -->
+              <!-- Row 3: Sizes S -> 4XL -->
               <div class="field">
                 <div class="label-row">
                   <label class="field-label">Bảng Size <span class="hint-inline">(trống tự ẩn)</span></label>
@@ -234,11 +246,11 @@
                   </div>
                 </div>
                 <div class="size-extra-row">
-                  <input type="text" id="sizeOther" class="input input-sm" placeholder="Size khác / Freesize (tùy chọn)" />
+                  <input type="text" id="sizeOther" class="input input-sm" placeholder="Size khác / Freesize / Size giày (tùy chọn)" />
                 </div>
               </div>
 
-              <!-- Row 5: Color -->
+              <!-- Row 4: Color -->
               <div class="field">
                 <div class="label-row">
                   <label for="colorText" class="field-label">Màu sắc</label>
@@ -304,14 +316,7 @@
                 <span class="meta-pill" id="previewMeta">0 ký tự</span>
               </div>
 
-              <!-- Unicode Bold Toggle -->
-              <label class="toggle-wrap" for="toggleUnicodeBold" title="Chuyển tên sản phẩm sang in đậm Unicode khi đăng Facebook/Zalo">
-                <span class="toggle-label">In đậm Unicode</span>
-                <span class="switch">
-                  <input type="checkbox" id="toggleUnicodeBold" />
-                  <span class="slider"></span>
-                </span>
-              </label>
+
             </div>
 
             <div class="preview-stage">
@@ -404,7 +409,7 @@
     <!-- ==================== VIEW 3: SETTINGS ==================== -->
     <section id="viewSettings" class="view-section">
       <div class="settings-grid">
-        <!-- Left column: Branding &amp; Sync Status (GAS URL box hidden) -->
+        <!-- Left column: Branding + Backup &amp; PWA -->
         <div class="settings-col">
           <div class="card card-elevated">
             <div class="card-header">
@@ -445,38 +450,9 @@
 
           <div class="card card-elevated">
             <div class="card-header">
-              <h2 class="card-title">Google Tài liệu &amp; Đồng bộ</h2>
+              <h2 class="card-title">Sao lưu &amp; Ứng dụng (PWA)</h2>
             </div>
             <div class="card-body form-stack">
-              <div class="field">
-                <label for="cfgGoogleDocUrl" class="field-label">Link Google Tài liệu (lưu bài mới nhất lên đầu)</label>
-                <input type="url" id="cfgGoogleDocUrl" class="input" placeholder="https://docs.google.com/document/d/.../edit" />
-                <p class="field-hint">Mỗi khi bấm <strong>Lưu lịch sử</strong> hoặc <strong>Sao chép &amp; Lưu</strong>, bài viết tự động chèn lên đầu Google Tài liệu kèm gạch ngang ngăn cách.</p>
-              </div>
-
-              <div class="settings-btn-row">
-                <button type="button" class="btn-docs btn-sm" id="btnOpenGoogleDocSettings">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                  <span>Mở Google Tài liệu</span>
-                </button>
-                <button type="button" class="btn-primary btn-sm" id="btnTestAndPull">Kiểm tra &amp; Đồng bộ máy chủ</button>
-              </div>
-
-              <div class="sync-status-card">
-                <div class="sync-detail-row">
-                  <span class="sync-detail-label">Trạng thái:</span>
-                  <strong id="syncModeDetail">Đang kiểm tra...</strong>
-                </div>
-                <div class="sync-detail-row">
-                  <span class="sync-detail-label">Cơ chế đồng bộ:</span>
-                  <span>Tự tải khi mở web • Đồng bộ khi AI xong &amp; khi Lưu</span>
-                </div>
-              </div>
-
-              <div class="connection-info hidden" id="connectionInfo"></div>
-
-              <div class="divider"></div>
-
               <div class="field">
                 <label class="field-label">Sao lưu cục bộ (JSON)</label>
                 <div class="settings-btn-row">
@@ -572,7 +548,7 @@
         </div>
       </div>
 
-      <!-- BOTTOM-MOST SETTINGS SECTION: MÁY CHỦ (iOS Toggle Switch, Hidden by Default) -->
+      <!-- BOTTOM-MOST SETTINGS SECTION: MÁY CHỦ (Gộp Google Tài liệu, Đồng bộ &amp; Apps Script — iOS Toggle, Default Hidden) -->
       <div class="card card-elevated server-card">
         <div class="card-header server-card-header">
           <div class="card-header-left">
@@ -580,12 +556,12 @@
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
             </span>
             <div>
-              <h2 class="card-title">Máy chủ</h2>
-              <p class="server-sub">Đã gắn sẵn kết nối trực tiếp Google Apps Script (bật gạt để xem hoặc thay đổi)</p>
+              <h2 class="card-title">Máy chủ &amp; Google Tài liệu</h2>
+              <p class="server-sub">Gắn sẵn Google Apps Script &amp; Google Tài liệu (bật nút gạt để mở rộng cấu hình)</p>
             </div>
           </div>
 
-          <label class="ios-toggle-wrap" for="toggleServerBox" title="Bật để hiển thị đường dẫn máy chủ Google Apps Script">
+          <label class="ios-toggle-wrap" for="toggleServerBox" title="Bật để xem hoặc chỉnh sửa cấu hình Máy chủ &amp; Google Tài liệu">
             <span class="ios-toggle-label" id="serverToggleLabel">Đang ẩn</span>
             <span class="ios-switch">
               <input type="checkbox" id="toggleServerBox" />
@@ -595,15 +571,44 @@
         </div>
 
         <div class="card-body form-stack hidden" id="serverConfigBody">
+          <!-- Google Docs section -->
+          <div class="field">
+            <label for="cfgGoogleDocUrl" class="field-label">Link Google Tài liệu (lưu bài mới nhất lên đầu)</label>
+            <input type="url" id="cfgGoogleDocUrl" class="input" placeholder="https://docs.google.com/document/d/.../edit" />
+            <p class="field-hint">Mỗi khi bấm <strong>Lưu lịch sử</strong> hoặc <strong>Sao chép &amp; Lưu</strong>, bài viết tự động chèn lên đầu Google Tài liệu kèm đường gạch ngang ngăn cách.</p>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Apps Script URL section -->
           <div class="field">
             <label for="cfgGasUrl" class="field-label">Link Web App Google Apps Script</label>
             <input type="url" id="cfgGasUrl" class="input" placeholder="https://script.google.com/macros/s/.../exec" />
-            <p class="field-hint">WebApp gọi thẳng tới Google Apps Script (không qua Cloudflare proxy) giúp tăng tốc AI và loại bỏ lỗi HTTP 524. Thiết bị mới truy cập sẽ tự dùng link gắn sẵn này.</p>
+            <p class="field-hint">Gọi thẳng Google Apps Script (không qua Cloudflare proxy) để tăng tốc AI và tránh lỗi HTTP 524.</p>
           </div>
+
+          <!-- Sync Status -->
+          <div class="sync-status-card">
+            <div class="sync-detail-row">
+              <span class="sync-detail-label">Trạng thái:</span>
+              <strong id="syncModeDetail">Đang kiểm tra...</strong>
+            </div>
+            <div class="sync-detail-row">
+              <span class="sync-detail-label">Cơ chế đồng bộ:</span>
+              <span>Tự tải khi mở web • Đồng bộ khi AI xong &amp; khi Lưu</span>
+            </div>
+          </div>
+
           <div class="settings-btn-row">
-            <button type="button" class="btn-primary btn-sm" id="btnSaveServerUrl">Lưu link &amp; Kiểm tra kết nối</button>
-            <button type="button" class="btn-ghost-sm" id="btnResetServerUrl">Dùng link mặc định</button>
+            <button type="button" class="btn-primary btn-sm" id="btnSaveServerUrl">Lưu máy chủ &amp; Kiểm tra kết nối</button>
+            <button type="button" class="btn-docs btn-sm" id="btnOpenGoogleDocSettings">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              <span>Mở Google Tài liệu</span>
+            </button>
+            <button type="button" class="btn-ghost-sm" id="btnResetServerUrl">Link mặc định</button>
           </div>
+
+          <div class="connection-info hidden" id="connectionInfo"></div>
         </div>
       </div>
     </section>

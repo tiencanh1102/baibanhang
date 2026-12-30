@@ -2504,3 +2504,19 @@ button {
 .ios-switch input:checked + .ios-slider::before {
   transform: translateX(20px);
 }
+
+
+/* ==================== V8: PROMOTED DESCRIPTION AI CARD ==================== */
+.desc-ai-card {
+  border-color: var(--primary-border);
+}
+
+.textarea-desc {
+  min-height: 92px;
+  font-size: 13.5px;
+  line-height: 1.58;
+}
+
+.toggle-auto-ai {
+  padding: 4px 8px 4px 10px;
+}
