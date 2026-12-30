@@ -99,9 +99,9 @@
             </div>
           </div>
 
-          <!-- Card 2: Sales Description (Auto-extracted, Manual Edit OR Fast 2-3 Line AI Summary) -->
+          <!-- Card 2: Sales Description (Auto-extracted, Manual Edit OR Ultra-Crisp AI Summary) -->
           <div class="card card-elevated desc-ai-card">
-            <div class="card-header">
+            <div class="card-header desc-card-header">
               <div class="card-header-left">
                 <span class="header-icon-dot" aria-hidden="true">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
@@ -109,10 +109,14 @@
                 <h2 class="card-title">Mô tả bài bán hàng</h2>
               </div>
 
-              <div class="card-actions-inline">
-                <button type="button" class="btn-ghost-sm" id="btnRestoreOriginalDesc" title="Khôi phục lại nguyên văn đoạn mô tả đã trích xuất từ nguồn hàng">Khôi phục gốc</button>
-                <label class="toggle-wrap toggle-auto-ai" for="toggleAutoAiOnPaste" title="Bật để tự động gọi AI tóm tắt 2-3 dòng ngay khi bạn dán nội dung nguồn hàng">
-                  <span class="toggle-label">Tự AI khi dán</span>
+              <div class="card-actions-inline desc-header-actions">
+                <button type="button" class="btn-ghost-sm btn-restore-desc" id="btnRestoreOriginalDesc" title="Khôi phục lại nguyên văn đoạn mô tả đã trích xuất từ nguồn hàng">
+                  <span class="restore-desktop">Khôi phục gốc</span>
+                  <span class="restore-mobile">Gốc</span>
+                </button>
+                <label class="toggle-wrap toggle-auto-ai" for="toggleAutoAiOnPaste" title="Bật để tự động gọi AI tóm tắt ngay khi bạn dán nội dung nguồn hàng">
+                  <span class="toggle-label auto-ai-desktop">Tự AI khi dán</span>
+                  <span class="toggle-label auto-ai-mobile">AI</span>
                   <span class="switch switch-sm">
                     <input type="checkbox" id="toggleAutoAiOnPaste" />
                     <span class="slider"></span>
@@ -122,16 +126,17 @@
             </div>
 
             <div class="card-body">
-              <textarea id="salesCopy" class="textarea textarea-desc" rows="4" placeholder="Nội dung mô tả sẽ tự động trích xuất vào đây khi bạn dán nguồn hàng. Bạn có thể sửa tay hoặc bấm AI tóm tắt gọn 2-3 dòng..."></textarea>
+              <textarea id="salesCopy" class="textarea textarea-desc" rows="3" placeholder="Nội dung mô tả tự động trích xuất vào đây khi bạn dán nguồn hàng. Sửa tay hoặc bấm AI tóm tắt gọn..."></textarea>
 
               <div class="ai-toolbar">
                 <div class="style-picker">
                   <label for="aiStyleSelect" class="inline-label">Kiểu viết:</label>
                   <select id="aiStyleSelect" class="select-compact">
-                    <option value="tu_nhien" selected="selected">Tự nhiên, thu hút (mặc định)</option>
-                    <option value="ngan_gon">Ngắn gọn, súc tích</option>
+                    <option value="tu_nhien" selected="selected">Tự nhiên, thu hút (2-3 dòng)</option>
+                    <option value="ngan_gon">Ngắn gọn, súc tích (2 dòng)</option>
                     <option value="de_thuong">Dễ thương, nữ tính</option>
                     <option value="chat_lieu">Nhấn mạnh chất liệu &amp; form</option>
+                    <option value="sieu_gon">Siêu ngắn gọn (1-2 dòng)</option>
                   </select>
                 </div>
 
@@ -340,6 +345,15 @@
             </div>
 
             <div class="preview-footer">
+              <!-- Live Facebook Policy Guard (Hidden unless risky words detected) -->
+              <div class="fb-policy-alert hidden" id="fbPolicyAlert" role="status">
+                <div class="fb-policy-text">
+                  <strong>⚠️ Từ dễ vi phạm chính sách FB:</strong>
+                  <span id="fbPolicyWords"></span>
+                </div>
+                <button type="button" class="btn-fb-clean" id="btnCleanFbPolicy" title="Tự động thay các từ nhạy cảm sang từ an toàn khi đăng Facebook">Lọc an toàn FB</button>
+              </div>
+
               <label class="autosave-row" for="toggleAutoSaveOnCopy">
                 <span class="autosave-text">Tự lưu vào lịch sử khi bấm Sao chép (1 chạm)</span>
                 <span class="switch switch-sm">

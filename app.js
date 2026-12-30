@@ -1,5 +1,5 @@
 /* ==========================================================================
-   QUỲNH MÈO STUDIO — FRONTEND V8 (AUTO-EXTRACT + 2-3 LINE AI SUMMARY + FAST SYNC)
+   QUỲNH MÈO STUDIO — FRONTEND V11 (FEW-SHOT RHYTHM + FACEBOOK POLICY GUARD + 5 STYLES)
    - Dán vào "Nội dung nguồn hàng" -> tự trích xuất tức thì mọi mục + "Mô tả bài bán hàng"
    - Đẩy "Mô tả bài bán hàng" lên ngay dưới nguồn hàng; AI chỉ tóm tắt gọn 2-3 dòng ô này
    - Nút gạt "Tự AI khi dán" cho phép tự động tóm tắt AI ngay sau khi dán
@@ -21,6 +21,7 @@ const STORAGE_KEYS = {
   DRAFT: "sb_draft_v2",
   INIT_PULLED: "sb_init_pulled_v7",
   PENDING_AI: "sb_pending_ai_v8",
+  AI_STYLE: "sb_ai_style_v1",
   THEME: "sb_theme_v1"
 };
 
@@ -50,6 +51,7 @@ const DEFAULT_SETTINGS = {
   dividerText: "----------------🌼🌼🌼----------------",
   autoSaveOnCopy: true,
   autoAiOnPaste: false,
+  aiStyle: "tu_nhien",
   extraPresets: {
     gomDelivery: "🚚 Hàng về sau 1-2 tuần (hoặc có thể sớm hơn)",
     sanShipping: "🛵Ship đồng giá 20-25k toàn quốc (freeship từ 3sp)",
@@ -789,6 +791,122 @@ function buildFinalPost(formData, settings = state.settings) {
   return lines.join("\n");
 }
 
+// ==================== FACEBOOK POLICY GUARD (ĐỘNG VẬT / TÌNH DỤC / KHỎA THÂN / CẤM) ====================
+// Dùng ranh giới Unicode (^|[^\p{L}\p{N}_])(...)(?=$|[^\p{L}\p{N}_]) để nhận chuẩn 100% từ có dấu tiếng Việt (lông thỏ, da bò, đồ lót...)
+
+const FB_POLICY_RULES = [
+  // 1. Động vật & chất liệu từ động vật (bảo vệ nguyên "bo gấu / gấu áo / gấu quần" & "Quỳnh Mèo")
+  { pattern: /(^|[^\p{L}\p{N}_])(lông\s*(?:cừu|thỏ|cáo|chồn|ngỗng|vịt|vũ|thú|dê|bò|mèo|chó))(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1bông mềm" },
+  { pattern: /(^|[^\p{L}\p{N}_])(lót\s+lông)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1lót nỉ bông" },
+  { pattern: /(^|[^\p{L}\p{N}_])(da\s*(?:bò|cừu|cá\s*sấu|rắn|trăn|dê|bê|heo|lợn|ngựa|thật|động\s*vật))(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1da mềm cao cấp" },
+  { pattern: /(^|[^\p{L}\p{N}_])((?:hình|họa\s*tiết|in|thêu|chú|con|tai|mặt)\s+(?:gấu|mèo|thỏ|chó|cún|cáo|hổ|báo|rắn|vịt|ngỗng|heo|lợn|gà|chim|cá\s*sấu|sư\s*tử|voi|khỉ|chuột))(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1họa tiết xinh xắn" },
+  { pattern: /(^|[^\p{L}\p{N}_])(gấu\s*bông|da\s*báo|vằn\s*hổ|tơ\s*tằm)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1họa tiết nổi bật" },
+
+  // 2. Tình dục, khỏa thân, nhạy cảm cơ thể
+  { pattern: /(^|[^\p{L}\p{N}_])(khỏa\s*thân|khoả\s*thân|trần\s*trụi|khiêu\s*dâm|kích\s*dục|gợi\s*dục|tình\s*dục|18\+|nude)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1tinh tế" },
+  { pattern: /(^|[^\p{L}\p{N}_])(đồ\s*lót\s*gợi\s*cảm|nội\s*y\s*gợi\s*cảm)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1đồ mặc nhà thoải mái" },
+  { pattern: /(^|[^\p{L}\p{N}_])(sexy|gợi\s*cảm|quyến\s*rũ)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1cuốn hút" },
+  { pattern: /(^|[^\p{L}\p{N}_])(hở\s*hang|lộ\s*hàng|hở\s*bạo)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1phóng khoáng" },
+  { pattern: /(^|[^\p{L}\p{N}_])(khoe\s*ngực|nâng\s*ngực|khe\s*ngực|đẩy\s*ngực|vòng\s*1|khoe\s*mông|nâng\s*mông|vòng\s*3)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1tôn dáng thanh lịch" },
+  { pattern: /(^|[^\p{L}\p{N}_])(xuyên\s*thấu|mỏng\s*tang)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1mỏng nhẹ thoáng mát" },
+
+  // 3. Bạo lực / vũ khí / hàng nhái
+  { pattern: /(^|[^\p{L}\p{N}_])(súng|đạn|dao\s*găm|giết|chém|cháy\s*nổ)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1cá tính" },
+  { pattern: /(^|[^\p{L}\p{N}_])(hàng\s*fake|siêu\s*cấp\s*rep|rep\s*1\s*:\s*1|super\s*fake)(?=$|[^\p{L}\p{N}_])/giu, replacement: "$1hàng đẹp loại 1" }
+];
+
+function stripProtectedTermsForScan(text) {
+  return String(text || "")
+    .replace(/quỳnh\s*mèo/gi, "")
+    .replace(/quynh\s*meo/gi, "")
+    .replace(/(^|[^\p{L}\p{N}_])(?:bo|viền|xẻ|lai)\s+gấu(?=$|[^\p{L}\p{N}_])/giu, "$1")
+    .replace(/(^|[^\p{L}\p{N}_])gấu\s+(?:áo|quần|váy|tay|chân)(?=$|[^\p{L}\p{N}_])/giu, "$1");
+}
+
+function detectFacebookPolicyIssues(formData) {
+  const targetText = stripProtectedTermsForScan(
+    [formData.productName || "", formData.salesCopy || "", formData.colorText || ""].join("\n")
+  );
+  const found = [];
+  const seen = new Set();
+
+  for (const rule of FB_POLICY_RULES) {
+    rule.pattern.lastIndex = 0;
+    let m;
+    while ((m = rule.pattern.exec(targetText)) !== null) {
+      const word = (m[2] || "").trim();
+      const low = word.toLowerCase();
+      if (word && !seen.has(low)) {
+        seen.add(low);
+        found.push(word);
+      }
+    }
+  }
+  return found;
+}
+
+function sanitizeTextForFacebook(text) {
+  let out = String(text || "");
+  if (!out) return out;
+
+  // Bảo vệ tạm thời các cụm may mặc "bo gấu / gấu áo / gấu quần" & thương hiệu "Quỳnh Mèo"
+  const placeholders = [];
+  out = out.replace(
+    /quỳnh\s*mèo|quynh\s*meo|(?:\b(?:bo|viền|xẻ|lai)\s+gấu|gấu\s+(?:áo|quần|váy|tay|chân))/giu,
+    (m) => {
+      const key = `__FB_SAFE_${placeholders.length}__`;
+      placeholders.push(m);
+      return key;
+    }
+  );
+
+  for (const rule of FB_POLICY_RULES) {
+    rule.pattern.lastIndex = 0;
+    out = out.replace(rule.pattern, rule.replacement);
+  }
+
+  for (let i = 0; i < placeholders.length; i++) {
+    out = out.replace(`__FB_SAFE_${i}__`, placeholders[i]);
+  }
+  return out.replace(/\s{2,}/g, " ").trim();
+}
+
+function handleCleanFbPolicy() {
+  const fields = ["productName", "salesCopy", "colorText"];
+  let changed = 0;
+  for (const id of fields) {
+    const el = $(id);
+    if (!el || !el.value) continue;
+    const next = sanitizeTextForFacebook(el.value);
+    if (next !== el.value) {
+      el.value = next;
+      changed++;
+    }
+  }
+  renderPreview();
+  if (changed > 0) {
+    showToast("Đã lọc & thay các từ dễ vi phạm chính sách Facebook thành từ an toàn!", "success");
+  } else {
+    showToast("Nội dung đã an toàn với chính sách Facebook.", "info");
+  }
+}
+
+function updateFbPolicyAlertUI(formData) {
+  const alertBox = $("fbPolicyAlert");
+  const wordsEl = $("fbPolicyWords");
+  if (!alertBox || !wordsEl) return;
+
+  const flagged = detectFacebookPolicyIssues(formData);
+  if (!flagged.length) {
+    alertBox.classList.add("hidden");
+    wordsEl.textContent = "";
+    return;
+  }
+
+  wordsEl.textContent = flagged.join(", ");
+  alertBox.classList.remove("hidden");
+}
+
 function renderPreview() {
   const formData = readFormData();
   const converted = convertProductCode(formData.productCode);
@@ -800,6 +918,7 @@ function renderPreview() {
   const lineCount = postText ? postText.split("\n").length : 0;
   $("previewMeta").textContent = `${postText.length} ký tự • ${lineCount} dòng`;
 
+  updateFbPolicyAlertUI(formData);
   saveDraftLocal(formData);
 }
 
@@ -959,9 +1078,68 @@ function handleRestoreOriginalDesc() {
   showToast("Đã khôi phục mô tả gốc!", "success");
 }
 
+const VALID_AI_STYLES = ["sieu_gon", "ngan_gon", "tu_nhien", "de_thuong", "chat_lieu"];
+
+function getAiStyleLineTag(style) {
+  if (style === "sieu_gon") return "1-2 dòng";
+  if (style === "ngan_gon") return "2 dòng";
+  return "2-3 dòng";
+}
+
+function getAiStyleLabelShort(style) {
+  switch (style) {
+    case "sieu_gon": return "siêu ngắn gọn 1-2 dòng";
+    case "ngan_gon": return "ngắn gọn 2 dòng";
+    case "de_thuong": return "dễ thương 2-3 dòng";
+    case "chat_lieu": return "chất liệu & form 2-3 dòng";
+    default: return "tự nhiên, thu hút 2-3 dòng";
+  }
+}
+
+function getSavedAiStyle() {
+  try {
+    const localStyle = localStorage.getItem(STORAGE_KEYS.AI_STYLE);
+    if (localStyle && VALID_AI_STYLES.includes(localStyle)) {
+      return localStyle;
+    }
+  } catch (_) {}
+  if (state.settings && VALID_AI_STYLES.includes(state.settings.aiStyle)) {
+    return state.settings.aiStyle;
+  }
+  return "tu_nhien";
+}
+
+function saveAiStylePreference(style, markSync = false) {
+  const safeStyle = VALID_AI_STYLES.includes(style) ? style : "tu_nhien";
+  try {
+    localStorage.setItem(STORAGE_KEYS.AI_STYLE, safeStyle);
+  } catch (_) {}
+  state.settings.aiStyle = safeStyle;
+  persistSettingsLocal();
+  if ($("aiStyleSelect") && $("aiStyleSelect").value !== safeStyle) {
+    $("aiStyleSelect").value = safeStyle;
+  }
+  updateAiButtonLabel(state.aiBusy);
+  if (markSync) {
+    state.settings.updatedAt = Date.now();
+    state.hasLocalChanges = true;
+  }
+}
+
+function updateAiButtonLabel(loading = false) {
+  const labelEl = $("btnAiSummarizeLabel");
+  if (!labelEl) return;
+  if (loading) {
+    labelEl.textContent = "Đang tóm tắt...";
+    return;
+  }
+  const style = $("aiStyleSelect") ? $("aiStyleSelect").value : getSavedAiStyle();
+  labelEl.textContent = `AI tóm tắt (${getAiStyleLineTag(style)})`;
+}
+
 /**
  * TỐI ƯU AI: Chỉ gửi duy nhất văn bản trong ô "Mô tả bài bán hàng" (#salesCopy)
- * để AI tóm tắt ngắn gọn 2-3 dòng (nhanh ~3-8 giây)
+ * Không đưa tên SP vào prompt để AI không lặp tên SP; ghi nhớ kiểu viết gần nhất
  */
 async function handleAiSummarize(isVariation = false) {
   if (state.aiBusy) return;
@@ -980,6 +1158,7 @@ async function handleAiSummarize(isVariation = false) {
   }
 
   const style = $("aiStyleSelect").value;
+  saveAiStylePreference(style, false);
   const productName = $("productName").value.trim();
   const jobId = generateId("sum_");
   const controller = new AbortController();
@@ -1020,7 +1199,8 @@ async function handleAiSummarize(isVariation = false) {
     succeeded = true;
 
     const sec = res.elapsedMs ? ` trong ${(res.elapsedMs / 1000).toFixed(1)}s` : "";
-    setAiFeedback(`Đã tóm tắt mô tả ngắn gọn 2-3 dòng${sec} (${res.model || "Gemini"}).`, "success");
+    const wordCnt = nextCopy.split(/\s+/).filter(Boolean).length;
+    setAiFeedback(`Đã tóm tắt ${getAiStyleLabelShort(style)}${sec} • ${wordCnt} từ (${res.model || "Gemini"}).`, "success");
     showToast(`Đã tóm tắt xong${sec}!`, "success");
     showMobileJumpHint();
   } catch (err) {
@@ -1133,7 +1313,7 @@ function setAiLoading(loading) {
   state.aiBusy = loading;
   $("btnAiSummarize").disabled = loading;
   $("btnAiRewriteOnly").disabled = loading;
-  $("btnAiSummarizeLabel").textContent = loading ? "Đang tóm tắt..." : "AI tóm tắt (2-3 dòng)";
+  updateAiButtonLabel(loading);
   const stopBtn = $("btnStopAi");
   if (stopBtn) stopBtn.classList.toggle("hidden", !loading);
 }
@@ -1703,6 +1883,7 @@ function handleSaveSettings() {
     appTitle: $("cfgAppTitle").value.trim() || DEFAULT_SETTINGS.appTitle,
     fbAuthorName: $("cfgFbAuthor").value.trim() || DEFAULT_SETTINGS.fbAuthorName,
     googleDocUrl: $("cfgGoogleDocUrl").value.trim() || DEFAULT_GOOGLE_DOC_URL,
+    aiStyle: $("aiStyleSelect") ? $("aiStyleSelect").value : (state.settings.aiStyle || "tu_nhien"),
     appLogo: nextLogo || "",
     shippingText: normalizeShippingText($("cfgShipping").value),
     colorNote: $("cfgColorNote").value.trim(),
@@ -1743,6 +1924,7 @@ function handleResetSettings() {
     updatedAt: Date.now()
   };
   state.hasLocalChanges = true;
+  saveAiStylePreference("tu_nhien", false);
   persistSettingsLocal();
   applyBranding();
   renderSettingsForm();
@@ -1834,6 +2016,7 @@ function sanitizeLoadedSettings(raw) {
   merged.shippingText = normalizeShippingText(merged.shippingText);
   if (typeof merged.autoSaveOnCopy !== "boolean") merged.autoSaveOnCopy = true;
   if (typeof merged.autoAiOnPaste !== "boolean") merged.autoAiOnPaste = false;
+  if (!VALID_AI_STYLES.includes(merged.aiStyle)) merged.aiStyle = "tu_nhien";
   if (!merged.fbAuthorName) merged.fbAuthorName = DEFAULT_SETTINGS.fbAuthorName;
   if (!merged.googleDocUrl) merged.googleDocUrl = DEFAULT_GOOGLE_DOC_URL;
   return merged;
@@ -1926,6 +2109,16 @@ function applyServerSnapshot(res, isInitialPull = false) {
     const localUpdated = Number(state.settings.updatedAt || 0);
     if (isInitialPull || remoteUpdated > localUpdated) {
       state.settings = sanitizeLoadedSettings(res.settings);
+      // Ưu tiên kiểu viết người dùng đang chọn trên thiết bị này nếu đã lưu cục bộ
+      const localStyle = (() => {
+        try { return localStorage.getItem(STORAGE_KEYS.AI_STYLE); } catch (_) { return null; }
+      })();
+      if (localStyle && VALID_AI_STYLES.includes(localStyle)) {
+        state.settings.aiStyle = localStyle;
+      } else if ($("aiStyleSelect") && VALID_AI_STYLES.includes(state.settings.aiStyle)) {
+        $("aiStyleSelect").value = state.settings.aiStyle;
+        updateAiButtonLabel(state.aiBusy);
+      }
       persistSettingsLocal();
       applyBranding();
       renderSettingsForm();
@@ -2207,7 +2400,7 @@ function bindEvents() {
       if ($("toggleAutoAiOnPaste").checked) {
         handleAiSummarize(false);
       } else {
-        setAiFeedback("Đã trích xuất tự động! Bạn có thể sửa tay hoặc bấm \"AI tóm tắt (2-3 dòng)\".", "info");
+        setAiFeedback(`Đã trích xuất tự động! Sửa tay hoặc bấm "AI tóm tắt (${getAiStyleLineTag($("aiStyleSelect").value)})".`, "info");
       }
     }, 20);
   });
@@ -2228,6 +2421,9 @@ function bindEvents() {
 
   // AI buttons inside Mô tả bài bán hàng
   $("btnRestoreOriginalDesc").addEventListener("click", handleRestoreOriginalDesc);
+  $("aiStyleSelect").addEventListener("change", () => {
+    saveAiStylePreference($("aiStyleSelect").value, true);
+  });
   $("btnAiSummarize").addEventListener("click", () => handleAiSummarize(false));
   $("btnAiRewriteOnly").addEventListener("click", () => handleAiSummarize(true));
   $("btnStopAi").addEventListener("click", stopAiGeneration);
@@ -2238,7 +2434,7 @@ function bindEvents() {
     persistSettingsLocal();
     showToast(
       state.settings.autoAiOnPaste
-        ? "Đã bật: Tự động gọi AI tóm tắt 2-3 dòng ngay khi dán nguồn hàng."
+        ? "Đã bật: Tự động gọi AI tóm tắt theo kiểu viết đang chọn ngay khi dán."
         : "Đã tắt: Chỉ trích xuất tự động, gọi AI khi bạn bấm nút."
     );
   });
@@ -2303,6 +2499,7 @@ function bindEvents() {
     renderPreview();
   });
 
+  $("btnCleanFbPolicy").addEventListener("click", handleCleanFbPolicy);
   $("btnCopyPost").addEventListener("click", handleCopyPost);
   $("btnSaveHistory").addEventListener("click", () => handleSaveHistory(false));
   $("btnNewPost").addEventListener("click", handleNewPost);
@@ -2403,6 +2600,10 @@ function initApp() {
 
   $("toggleAutoSaveOnCopy").checked = state.settings.autoSaveOnCopy !== false;
   $("toggleAutoAiOnPaste").checked = !!state.settings.autoAiOnPaste;
+  const restoredStyle = getSavedAiStyle();
+  $("aiStyleSelect").value = restoredStyle;
+  state.settings.aiStyle = restoredStyle;
+  updateAiButtonLabel(false);
   updateCopyButtonLabel();
   renderSettingsForm();
 

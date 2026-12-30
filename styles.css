@@ -2520,3 +2520,132 @@ button {
 .toggle-auto-ai {
   padding: 4px 8px 4px 10px;
 }
+
+
+/* ==================== V10: COMPACT MOBILE "AI" TOGGLE & NO-WRAP DESC HEADER ==================== */
+.auto-ai-mobile,
+.restore-mobile {
+  display: none;
+}
+
+.toggle-wrap,
+.toggle-label,
+.card-actions-inline,
+.btn-ghost-sm {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.desc-card-header .card-header-left {
+  min-width: 0;
+}
+
+.desc-card-header .card-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 768px) {
+  .auto-ai-desktop,
+  .restore-desktop {
+    display: none !important;
+  }
+
+  .auto-ai-mobile,
+  .restore-mobile {
+    display: inline !important;
+    white-space: nowrap;
+  }
+
+  .desc-card-header {
+    padding: 12px 13px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .desc-card-header .card-header-left {
+    gap: 7px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .desc-card-header .header-icon-dot {
+    width: 26px;
+    height: 26px;
+  }
+
+  .desc-card-header .card-title {
+    font-size: 13.5px;
+  }
+
+  .desc-header-actions {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .btn-restore-desc {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  .toggle-auto-ai {
+    padding: 4px 7px 4px 9px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .toggle-auto-ai .toggle-label {
+    font-size: 11.5px;
+    line-height: 1;
+  }
+}
+
+
+/* ==================== V11: FACEBOOK POLICY GUARD ALERT ==================== */
+.fb-policy-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
+  font-size: 12px;
+  line-height: 1.45;
+  flex-wrap: wrap;
+}
+
+.fb-policy-text {
+  flex: 1;
+  min-width: 180px;
+}
+
+.fb-policy-text strong {
+  font-weight: 750;
+}
+
+.btn-fb-clean {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warning-border);
+  background: var(--bg-surface);
+  color: var(--warning-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.16s ease;
+}
+
+.btn-fb-clean:hover {
+  background: var(--warning);
+  border-color: var(--warning);
+  color: #ffffff;
+}
