@@ -1,5 +1,5 @@
 /* ==========================================================================
-   QUỲNH MÈO STUDIO — FRONTEND V11 (FEW-SHOT RHYTHM + FACEBOOK POLICY GUARD + 5 STYLES)
+   QUỲNH MÈO STUDIO — FRONTEND V12 (SMART AUDIENCE TONE + ORDERED 5 STYLES + CLEAN 'TÓM TẮT AI')
    - Dán vào "Nội dung nguồn hàng" -> tự trích xuất tức thì mọi mục + "Mô tả bài bán hàng"
    - Đẩy "Mô tả bài bán hàng" lên ngay dưới nguồn hàng; AI chỉ tóm tắt gọn 2-3 dòng ô này
    - Nút gạt "Tự AI khi dán" cho phép tự động tóm tắt AI ngay sau khi dán
@@ -21,7 +21,7 @@ const STORAGE_KEYS = {
   DRAFT: "sb_draft_v2",
   INIT_PULLED: "sb_init_pulled_v7",
   PENDING_AI: "sb_pending_ai_v8",
-  AI_STYLE: "sb_ai_style_v1",
+  AI_STYLE: "sb_ai_style_v2",
   THEME: "sb_theme_v1"
 };
 
@@ -51,7 +51,7 @@ const DEFAULT_SETTINGS = {
   dividerText: "----------------🌼🌼🌼----------------",
   autoSaveOnCopy: true,
   autoAiOnPaste: false,
-  aiStyle: "tu_nhien",
+  aiStyle: "sieu_gon",
   extraPresets: {
     gomDelivery: "🚚 Hàng về sau 1-2 tuần (hoặc có thể sớm hơn)",
     sanShipping: "🛵Ship đồng giá 20-25k toàn quốc (freeship từ 3sp)",
@@ -1078,21 +1078,16 @@ function handleRestoreOriginalDesc() {
   showToast("Đã khôi phục mô tả gốc!", "success");
 }
 
-const VALID_AI_STYLES = ["sieu_gon", "ngan_gon", "tu_nhien", "de_thuong", "chat_lieu"];
-
-function getAiStyleLineTag(style) {
-  if (style === "sieu_gon") return "1-2 dòng";
-  if (style === "ngan_gon") return "2 dòng";
-  return "2-3 dòng";
-}
+const VALID_AI_STYLES = ["sieu_gon", "ngan_gon", "tu_nhien", "chat_lieu", "de_thuong"];
 
 function getAiStyleLabelShort(style) {
   switch (style) {
-    case "sieu_gon": return "siêu ngắn gọn 1-2 dòng";
-    case "ngan_gon": return "ngắn gọn 2 dòng";
-    case "de_thuong": return "dễ thương 2-3 dòng";
-    case "chat_lieu": return "chất liệu & form 2-3 dòng";
-    default: return "tự nhiên, thu hút 2-3 dòng";
+    case "sieu_gon": return "siêu ngắn gọn (1-2 dòng)";
+    case "ngan_gon": return "ngắn gọn, súc tích (2-2,5 dòng)";
+    case "tu_nhien": return "tự nhiên, thu hút (2-3 dòng)";
+    case "chat_lieu": return "chất liệu & phom";
+    case "de_thuong": return "dễ thương, nữ tính";
+    default: return "siêu ngắn gọn (1-2 dòng)";
   }
 }
 
@@ -1103,14 +1098,12 @@ function getSavedAiStyle() {
       return localStyle;
     }
   } catch (_) {}
-  if (state.settings && VALID_AI_STYLES.includes(state.settings.aiStyle)) {
-    return state.settings.aiStyle;
-  }
-  return "tu_nhien";
+  // Lần đầu nâng cấp lên V12: mặc định luôn chọn "Siêu ngắn gọn (1-2 dòng)" ở vị trí đầu tiên
+  return "sieu_gon";
 }
 
 function saveAiStylePreference(style, markSync = false) {
-  const safeStyle = VALID_AI_STYLES.includes(style) ? style : "tu_nhien";
+  const safeStyle = VALID_AI_STYLES.includes(style) ? style : "sieu_gon";
   try {
     localStorage.setItem(STORAGE_KEYS.AI_STYLE, safeStyle);
   } catch (_) {}
@@ -1129,12 +1122,7 @@ function saveAiStylePreference(style, markSync = false) {
 function updateAiButtonLabel(loading = false) {
   const labelEl = $("btnAiSummarizeLabel");
   if (!labelEl) return;
-  if (loading) {
-    labelEl.textContent = "Đang tóm tắt...";
-    return;
-  }
-  const style = $("aiStyleSelect") ? $("aiStyleSelect").value : getSavedAiStyle();
-  labelEl.textContent = `AI tóm tắt (${getAiStyleLineTag(style)})`;
+  labelEl.textContent = loading ? "Đang tóm tắt..." : "Tóm tắt AI";
 }
 
 /**
@@ -1200,7 +1188,8 @@ async function handleAiSummarize(isVariation = false) {
 
     const sec = res.elapsedMs ? ` trong ${(res.elapsedMs / 1000).toFixed(1)}s` : "";
     const wordCnt = nextCopy.split(/\s+/).filter(Boolean).length;
-    setAiFeedback(`Đã tóm tắt ${getAiStyleLabelShort(style)}${sec} • ${wordCnt} từ (${res.model || "Gemini"}).`, "success");
+    const audTag = res.audienceLabel ? ` • ${res.audienceLabel}` : "";
+    setAiFeedback(`Đã tóm tắt ${getAiStyleLabelShort(style)}${sec} • ${wordCnt} từ${audTag} (${res.model || "Gemini"}).`, "success");
     showToast(`Đã tóm tắt xong${sec}!`, "success");
     showMobileJumpHint();
   } catch (err) {
@@ -1883,7 +1872,7 @@ function handleSaveSettings() {
     appTitle: $("cfgAppTitle").value.trim() || DEFAULT_SETTINGS.appTitle,
     fbAuthorName: $("cfgFbAuthor").value.trim() || DEFAULT_SETTINGS.fbAuthorName,
     googleDocUrl: $("cfgGoogleDocUrl").value.trim() || DEFAULT_GOOGLE_DOC_URL,
-    aiStyle: $("aiStyleSelect") ? $("aiStyleSelect").value : (state.settings.aiStyle || "tu_nhien"),
+    aiStyle: $("aiStyleSelect") ? $("aiStyleSelect").value : (state.settings.aiStyle || "sieu_gon"),
     appLogo: nextLogo || "",
     shippingText: normalizeShippingText($("cfgShipping").value),
     colorNote: $("cfgColorNote").value.trim(),
@@ -1924,7 +1913,7 @@ function handleResetSettings() {
     updatedAt: Date.now()
   };
   state.hasLocalChanges = true;
-  saveAiStylePreference("tu_nhien", false);
+  saveAiStylePreference("sieu_gon", false);
   persistSettingsLocal();
   applyBranding();
   renderSettingsForm();
@@ -2016,7 +2005,7 @@ function sanitizeLoadedSettings(raw) {
   merged.shippingText = normalizeShippingText(merged.shippingText);
   if (typeof merged.autoSaveOnCopy !== "boolean") merged.autoSaveOnCopy = true;
   if (typeof merged.autoAiOnPaste !== "boolean") merged.autoAiOnPaste = false;
-  if (!VALID_AI_STYLES.includes(merged.aiStyle)) merged.aiStyle = "tu_nhien";
+  if (!VALID_AI_STYLES.includes(merged.aiStyle)) merged.aiStyle = "sieu_gon";
   if (!merged.fbAuthorName) merged.fbAuthorName = DEFAULT_SETTINGS.fbAuthorName;
   if (!merged.googleDocUrl) merged.googleDocUrl = DEFAULT_GOOGLE_DOC_URL;
   return merged;
@@ -2400,7 +2389,7 @@ function bindEvents() {
       if ($("toggleAutoAiOnPaste").checked) {
         handleAiSummarize(false);
       } else {
-        setAiFeedback(`Đã trích xuất tự động! Sửa tay hoặc bấm "AI tóm tắt (${getAiStyleLineTag($("aiStyleSelect").value)})".`, "info");
+        setAiFeedback("Đã trích xuất tự động! Bạn có thể sửa tay hoặc bấm \"Tóm tắt AI\".", "info");
       }
     }, 20);
   });
